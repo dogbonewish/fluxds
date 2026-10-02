@@ -20,7 +20,7 @@ jobs:
             -w /src/FluxDS \
             -e PATH="/opt/devkitpro/tools/bin:/opt/devkitpro/devkitARM/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
             devkitpro/devkitarm:latest \
-            make -j"$(nproc)" FluxDS.3dsx FluxDS.elf
+            make -j"$(nproc)"
 
       - name: Install bannertool and makerom
         run: |
