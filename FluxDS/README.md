@@ -14,8 +14,12 @@ Unofficial Fluxer client for modded Nintendo 3DS. Fork of
 
 ## Install
 
-CIA via FBI, or drop the 3DSX in `/3ds/FluxDS/`. Data goes under
-`sdmc:/3ds/FluxDS/`.
+Releases: https://github.com/dogbonewish/fluxds/releases
+
+- **CIA** (main): install with FBI
+- **3DSX**: copy to `/3ds/FluxDS/`
+
+Data goes under `sdmc:/3ds/FluxDS/`.
 
 ## Login
 

@@ -1,0 +1,92 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile
+        run: |
+          docker run --rm \
+            -v "$PWD:/src" \
+            -w /src/FluxDS \
+            -e PATH="/opt/devkitpro/tools/bin:/opt/devkitpro/devkitARM/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            devkitpro/devkitarm:latest \
+            make -j"$(nproc)" FluxDS.3dsx FluxDS.elf
+
+      - name: Install bannertool and makerom
+        run: |
+          mkdir -p "$HOME/3dstools"
+          curl -fsSL -o /tmp/bannertool.zip \
+            https://github.com/carstene1ns/3ds-bannertool/releases/download/1.2.2/bannertool-1.2.2-linux.zip
+          unzip -o /tmp/bannertool.zip -d /tmp/bannertool
+          find /tmp/bannertool -type f -name bannertool -exec install -m755 {} "$HOME/3dstools/bannertool" \;
+          curl -fsSL -o /tmp/makerom.zip \
+            https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-ubuntu_x86_64.zip
+          unzip -o /tmp/makerom.zip -d /tmp/makerom
+          find /tmp/makerom -type f -name makerom -exec install -m755 {} "$HOME/3dstools/makerom" \;
+          echo "$HOME/3dstools" >> "$GITHUB_PATH"
+
+      - name: Pack CIA
+        working-directory: FluxDS
+        run: |
+          eval "$(sed -n 's/^APP_\([A-Z_]*\) = \(.*\)$/APP_\1="\2"/p' resources/AppInfo)"
+          bannertool makebanner -i resources/banner.png -a resources/audio.wav -o banner.bnr
+          bannertool makesmdh -s "$APP_TITLE" -l "$APP_TITLE" -p "$APP_AUTHOR" -i resources/icon.png -o icon.icn
+          makerom -f cia -o FluxDS.cia -DAPP_ENCRYPTED=false \
+            -rsf "$PWD/resources/FluxDS.rsf" -target t -exefslogo \
+            -elf FluxDS.elf -icon icon.icn -banner banner.bnr \
+            -DAPP_TITLE="$APP_TITLE" \
+            -DAPP_PRODUCT_CODE="$APP_PRODUCT_CODE" \
+            -DAPP_UNIQUE_ID="$APP_UNIQUE_ID" \
+            -DAPP_ROMFS="$PWD/romfs" \
+            -DAPP_SYSTEM_MODE="64MB" \
+            -DAPP_SYSTEM_MODE_EXT="124MB" \
+            -logo "$PWD/resources/logo.bcma.lz" \
+            -major "$APP_VERSION_MAJOR" \
+            -minor "$APP_VERSION_MINOR" \
+            -micro "$APP_VERSION_MICRO"
+          test -s FluxDS.3dsx
+          test -s FluxDS.cia
+
+      - name: Stage artifacts
+        run: |
+          mkdir -p dist
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+            cp FluxDS/FluxDS.3dsx "dist/FluxDS-${ver}.3dsx"
+            cp FluxDS/FluxDS.cia "dist/FluxDS-${ver}.cia"
+          else
+            cp FluxDS/FluxDS.3dsx dist/FluxDS.3dsx
+            cp FluxDS/FluxDS.cia dist/FluxDS.cia
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FluxDS
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FluxDS
+          path: dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
