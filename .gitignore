@@ -1,0 +1,32 @@
+# Local upstream clones. Not part of this repo.
+/TriCord/
+/fluxer/
+
+# 3DS build products (also listed in FluxDS/.gitignore)
+*.elf
+*.3dsx
+*.cia
+*.smdh
+*.map
+*.lst
+banner.bnr
+icon.icn
+/FluxDS/build/
+
+# Leftover TriCord Discord screenshots
+/FluxDS/screenshots/
+
+# Hardware leftovers / secrets
+*.dmp
+crash_dump*
+token.txt
+.env
+.env.*
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*~

@@ -1,0 +1,28 @@
+# 3DS build products
+*.elf
+*.3dsx
+*.cia
+*.smdh
+*.map
+*.lst
+banner.bnr
+icon.icn
+build/
+
+# Leftover TriCord Discord screenshots
+screenshots/
+
+# Hardware leftovers / secrets
+*.dmp
+crash_dump*
+token.txt
+.env
+.env.*
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*~

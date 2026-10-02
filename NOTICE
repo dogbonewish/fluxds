@@ -1,0 +1,12 @@
+FluxDS is a fork of TriCord
+https://github.com/2b-zipper/TriCord
+
+TriCord is a Discord client for Nintendo 3DS by 2b-zipper and contributors.
+FluxDS keeps that 3DS homebrew UI and reworks the network stack for Fluxer.
+
+Original work: Copyright (C) TriCord authors
+This fork: Copyright (C) FluxDS contributors
+
+Licensed under the GNU General Public License v3.0. See LICENSE.
+Fluxer is a separate project: https://github.com/fluxerapp/fluxer
+This client is unofficial and is not affiliated with Fluxer Platform AB.
