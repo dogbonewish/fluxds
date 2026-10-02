@@ -18,12 +18,14 @@ Source is in [`FluxDS/`](FluxDS/).
 
 ## Install
 
-Releases: https://github.com/dogbonewish/fluxds/releases
+Scan in FBI for the latest CIA:
 
-- **CIA** (main): scan the release QR in FBI, or install the `.cia`
-- **3DSX**: copy to `/3ds/FluxDS/`
+![Install with FBI](fbi-cia.png)
 
-Data goes under `sdmc:/3ds/FluxDS/`.
+Or grab the `.cia` / `.3dsx` from
+https://github.com/dogbonewish/fluxds/releases
+
+3DSX goes in `/3ds/FluxDS/`. Data goes under `sdmc:/3ds/FluxDS/`.
 
 ## Login
 
