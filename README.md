@@ -20,7 +20,7 @@ Source is in [`FluxDS/`](FluxDS/).
 
 Releases: https://github.com/dogbonewish/fluxds/releases
 
-- **CIA** (main): install with FBI
+- **CIA** (main): scan the release QR in FBI, or install the `.cia`
 - **3DSX**: copy to `/3ds/FluxDS/`
 
 Data goes under `sdmc:/3ds/FluxDS/`.

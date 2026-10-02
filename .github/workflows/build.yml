@@ -64,6 +64,10 @@ jobs:
             ver="${GITHUB_REF_NAME#v}"
             cp FluxDS/FluxDS.3dsx "dist/FluxDS-${ver}.3dsx"
             cp FluxDS/FluxDS.cia "dist/FluxDS-${ver}.cia"
+            sudo apt-get update
+            sudo apt-get install -y qrencode
+            qrencode -o "dist/FluxDS-${ver}-cia.png" -s 10 -m 2 \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/FluxDS-${ver}.cia"
           else
             cp FluxDS/FluxDS.3dsx dist/FluxDS.3dsx
             cp FluxDS/FluxDS.cia dist/FluxDS.cia
