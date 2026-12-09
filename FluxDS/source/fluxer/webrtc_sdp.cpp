@@ -21,6 +21,27 @@ static bool startsWith(const std::string &s, const char *p) {
 	return s.compare(0, std::char_traits<char>::length(p), p) == 0;
 }
 
+static const char *kOpusFmtp = "minptime=10;useinbandfec=1;usedtx=0;stereo=1;sprop-stereo=1";
+
+static void appendRtpExtensions(std::ostringstream &o, bool audio) {
+	o << "a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid\r\n";
+	if (audio) {
+		o << "a=extmap:2 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\n";
+	}
+	o << "a=extmap:3 http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01\r\n";
+	o << "a=extmap:4 http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time\r\n";
+}
+
+static void appendOpus(std::ostringstream &o, int opusPt, int redPt, const std::string &fmtp) {
+	o << "a=rtpmap:" << opusPt << " opus/48000/2\r\n";
+	o << "a=rtcp-fb:" << opusPt << " transport-cc\r\n";
+	o << "a=fmtp:" << opusPt << ' ' << (fmtp.empty() ? kOpusFmtp : fmtp) << "\r\n";
+	if (redPt >= 0) {
+		o << "a=rtpmap:" << redPt << " red/48000/2\r\n";
+		o << "a=fmtp:" << redPt << ' ' << opusPt << '/' << opusPt << "\r\n";
+	}
+}
+
 bool parseIceCandidate(const std::string &line, IceCandidate &out) {
 	std::string body = line;
 	if (startsWith(body, "a=candidate:")) {
@@ -70,8 +91,7 @@ bool parseSdpOffer(const std::string &sdp, SdpOffer &out) {
 			out.media.push_back(SdpMedia());
 			media = &out.media.back();
 			std::istringstream in(line.substr(2));
-			int port = 0;
-			in >> media->kind >> port >> media->proto;
+			in >> media->kind >> media->port >> media->proto;
 			int pt = 0;
 			while (in >> pt) {
 				media->payloadTypes.push_back(pt);
@@ -175,30 +195,49 @@ std::string buildSdpAnswer(const SdpOffer &offer, const SdpAnswerParams &local) 
 
 	std::ostringstream o;
 	o << "v=0\r\n";
-	o << "o=- " << local.sessionId << " 2 IN IP4 0.0.0.0\r\n";
+	o << "o=- " << local.sessionId << ' ' << (local.sessionVersion ? local.sessionVersion : 2) << " IN IP4 0.0.0.0\r\n";
 	o << "s=-\r\n";
 	o << "t=0 0\r\n";
 	if (!group.empty()) {
 		o << "a=group:BUNDLE " << group << "\r\n";
 	}
 	o << "a=fingerprint:sha-256 " << local.fingerprint << "\r\n";
+	o << "a=extmap-allow-mixed\r\n";
 	o << "a=ice-options:trickle\r\n";
 	o << "a=ice-ufrag:" << local.iceUfrag << "\r\n";
 	o << "a=ice-pwd:" << local.icePwd << "\r\n";
-	o << "a=setup:active\r\n";
+	o << "a=setup:" << (local.setup.empty() ? "active" : local.setup) << "\r\n";
 
 	for (const auto &m : offer.media) {
 		if (m.kind == "audio") {
 			const int pt = m.opusPt >= 0 ? m.opusPt : (m.payloadTypes.empty() ? 111 : m.payloadTypes[0]);
-			o << "m=audio 9 UDP/TLS/RTP/SAVPF " << pt << "\r\n";
+			const int red = m.redPt;
+			o << "m=audio 9 UDP/TLS/RTP/SAVPF " << pt;
+			if (red >= 0) {
+				o << ' ' << red;
+			}
+			o << "\r\n";
 			o << "c=IN IP4 0.0.0.0\r\n";
 			o << "a=rtcp-mux\r\n";
 			if (!m.mid.empty()) {
 				o << "a=mid:" << m.mid << "\r\n";
 			}
-			o << "a=recvonly\r\n";
-			o << "a=rtpmap:" << pt << " opus/48000/2\r\n";
-			o << "a=fmtp:" << pt << ' ' << (m.opusFmtp.empty() ? "minptime=10;useinbandfec=1" : m.opusFmtp) << "\r\n";
+			std::string dir = "recvonly";
+			if (m.direction == "recvonly") {
+				dir = "sendonly";
+			} else if (m.direction == "sendrecv") {
+				dir = "sendrecv";
+			} else if (m.direction == "inactive") {
+				dir = "inactive";
+			}
+			o << "a=" << dir << "\r\n";
+			appendRtpExtensions(o, true);
+			appendOpus(o, pt, red, m.opusFmtp.empty() ? kOpusFmtp : m.opusFmtp);
+			if ((dir == "sendonly" || dir == "sendrecv") && local.audioSsrc) {
+				const std::string cid = local.audioCid.empty() ? "mic" : local.audioCid;
+				o << "a=ssrc:" << local.audioSsrc << " cname:fluxds\r\n";
+				o << "a=ssrc:" << local.audioSsrc << " msid:fluxds " << cid << "\r\n";
+			}
 		} else if (m.kind == "application") {
 			o << "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
 			o << "c=IN IP4 0.0.0.0\r\n";
@@ -215,8 +254,21 @@ std::string buildSdpAnswer(const SdpOffer &offer, const SdpAnswerParams &local) 
 			if (!m.mid.empty()) {
 				o << "a=mid:" << m.mid << "\r\n";
 			}
-			o << "a=recvonly\r\n";
+			std::string dir = "recvonly";
+			if (m.direction == "recvonly") {
+				dir = "sendonly";
+			} else if (m.direction == "sendrecv") {
+				dir = "sendrecv";
+			} else if (m.direction == "inactive") {
+				dir = "inactive";
+			}
+			o << "a=" << dir << "\r\n";
+			appendRtpExtensions(o, false);
 			o << "a=rtpmap:" << pt << " H264/90000\r\n";
+			if ((dir == "sendonly" || dir == "sendrecv") && local.videoSsrc) {
+				o << "a=ssrc:" << local.videoSsrc << " cname:fluxds\r\n";
+				o << "a=ssrc:" << local.videoSsrc << " msid:fluxds camera\r\n";
+			}
 			o << "a=fmtp:" << pt << " level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01e\r\n";
 			o << "a=rtcp-fb:" << pt << " nack\r\n";
 			o << "a=rtcp-fb:" << pt << " nack pli\r\n";
@@ -239,7 +291,8 @@ std::string buildSdpPublisherOffer(const SdpAnswerParams &local) {
 
 	std::ostringstream o;
 	o << "v=0\r\n";
-	o << "o=- " << local.sessionId << " 2 IN IP4 0.0.0.0\r\n";
+	o << "o=- " << local.sessionId << ' ' << (local.sessionVersion ? local.sessionVersion : 2)
+	  << " IN IP4 0.0.0.0\r\n";
 	o << "s=-\r\n";
 	o << "t=0 0\r\n";
 	const int recvN = local.recvAudio > 0 ? local.recvAudio : 4;
@@ -254,18 +307,20 @@ std::string buildSdpPublisherOffer(const SdpAnswerParams &local) {
 		o << ' ' << (videoMid + 1 + i);
 	}
 	o << "\r\n";
+	o << "a=msid-semantic: WMS *\r\n";
 	o << "a=fingerprint:sha-256 " << local.fingerprint << "\r\n";
+	o << "a=extmap-allow-mixed\r\n";
 	o << "a=ice-options:trickle\r\n";
 	o << "a=ice-ufrag:" << local.iceUfrag << "\r\n";
 	o << "a=ice-pwd:" << local.icePwd << "\r\n";
-	o << "a=setup:actpass\r\n";
+	o << "a=setup:" << (local.setup.empty() ? "actpass" : local.setup) << "\r\n";
 	o << "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 	o << "c=IN IP4 0.0.0.0\r\n";
 	o << "a=rtcp-mux\r\n";
 	o << "a=mid:0\r\n";
 	o << "a=sendrecv\r\n";
-	o << "a=rtpmap:111 opus/48000/2\r\n";
-	o << "a=fmtp:111 minptime=10;useinbandfec=1\r\n";
+	appendRtpExtensions(o, true);
+	appendOpus(o, 111, -1, kOpusFmtp);
 	if (local.audioSsrc) {
 		const std::string cid = local.audioCid.empty() ? "mic" : local.audioCid;
 		o << "a=ssrc:" << local.audioSsrc << " cname:fluxds\r\n";
@@ -277,19 +332,20 @@ std::string buildSdpPublisherOffer(const SdpAnswerParams &local) {
 	o << "a=mid:1\r\n";
 	o << "a=sctp-port:5000\r\n";
 	for (int i = 0; i < recvN; i++) {
-		o << "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
+		o << "m=audio 9 UDP/TLS/RTP/SAVPF 63 111\r\n";
 		o << "c=IN IP4 0.0.0.0\r\n";
 		o << "a=rtcp-mux\r\n";
 		o << "a=mid:" << (2 + i) << "\r\n";
 		o << "a=recvonly\r\n";
-		o << "a=rtpmap:111 opus/48000/2\r\n";
-		o << "a=fmtp:111 minptime=10;useinbandfec=1\r\n";
+		appendRtpExtensions(o, true);
+		appendOpus(o, 111, 63, kOpusFmtp);
 	}
 	o << "m=video 9 UDP/TLS/RTP/SAVPF 102\r\n";
 	o << "c=IN IP4 0.0.0.0\r\n";
 	o << "a=rtcp-mux\r\n";
 	o << "a=mid:" << videoMid << "\r\n";
 	o << "a=sendonly\r\n";
+	appendRtpExtensions(o, false);
 	o << "a=rtpmap:102 H264/90000\r\n";
 	o << "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01e\r\n";
 	o << "a=rtcp-fb:102 nack\r\n";
@@ -305,6 +361,7 @@ std::string buildSdpPublisherOffer(const SdpAnswerParams &local) {
 		o << "a=rtcp-mux\r\n";
 		o << "a=mid:" << (videoMid + 1 + i) << "\r\n";
 		o << "a=recvonly\r\n";
+		appendRtpExtensions(o, false);
 		o << "a=rtpmap:102 H264/90000\r\n";
 		o << "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01e\r\n";
 		o << "a=rtcp-fb:102 nack\r\n";

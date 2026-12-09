@@ -670,6 +670,130 @@ int extractLiveKitTrackSids(const std::string &frame, std::vector<std::string> &
 	return int(sids.size());
 }
 
+bool extractLiveKitSubscriptionResult(const std::string &frame, std::string &sid, int &err) {
+	sid.clear();
+	err = -1;
+	const uint8_t *p = reinterpret_cast<const uint8_t *>(frame.data());
+	const uint8_t *end = p + frame.size();
+	while (p < end) {
+		uint64_t tag = 0;
+		if (!protoReadVarint(p, end, tag)) {
+			return false;
+		}
+		const int field = int(tag >> 3);
+		const int wire = int(tag & 7);
+		if (field == 21 && wire == 2) {
+			uint64_t n = 0;
+			if (!protoReadVarint(p, end, n) || p + n > end) {
+				return false;
+			}
+			const uint8_t *q = p;
+			const uint8_t *qe = p + n;
+			while (q < qe) {
+				uint64_t t2 = 0;
+				if (!protoReadVarint(q, qe, t2)) {
+					break;
+				}
+				const int f2 = int(t2 >> 3);
+				const int w2 = int(t2 & 7);
+				if (w2 == 2) {
+					uint64_t m = 0;
+					if (!protoReadVarint(q, qe, m) || q + m > qe) {
+						break;
+					}
+					if (f2 == 1) {
+						sid.assign(reinterpret_cast<const char *>(q), size_t(m));
+					}
+					q += m;
+				} else if (w2 == 0) {
+					uint64_t v = 0;
+					if (!protoReadVarint(q, qe, v)) {
+						break;
+					}
+					if (f2 == 2) {
+						err = int(v);
+					}
+				} else if (!protoSkip(q, qe, w2)) {
+					break;
+				}
+			}
+			return err >= 0 || !sid.empty();
+		}
+		if (!protoSkip(p, end, wire)) {
+			return false;
+		}
+	}
+	return false;
+}
+
+bool extractLiveKitPublishedSid(const std::string &frame, std::string &sid) {
+	sid.clear();
+	const uint8_t *p = reinterpret_cast<const uint8_t *>(frame.data());
+	const uint8_t *end = p + frame.size();
+	while (p < end) {
+		uint64_t tag = 0;
+		if (!protoReadVarint(p, end, tag)) {
+			return false;
+		}
+		const int field = int(tag >> 3);
+		const int wire = int(tag & 7);
+		if (field == 6 && wire == 2) {
+			uint64_t n = 0;
+			if (!protoReadVarint(p, end, n) || p + n > end) {
+				return false;
+			}
+			const uint8_t *q = p;
+			const uint8_t *qe = p + n;
+			while (q < qe) {
+				uint64_t t2 = 0;
+				if (!protoReadVarint(q, qe, t2)) {
+					break;
+				}
+				const int f2 = int(t2 >> 3);
+				const int w2 = int(t2 & 7);
+				if (w2 == 2) {
+					uint64_t m = 0;
+					if (!protoReadVarint(q, qe, m) || q + m > qe) {
+						break;
+					}
+					if (f2 == 2) {
+						const uint8_t *r = q;
+						const uint8_t *re = q + m;
+						while (r < re) {
+							uint64_t t3 = 0;
+							if (!protoReadVarint(r, re, t3)) {
+								break;
+							}
+							const int f3 = int(t3 >> 3);
+							const int w3 = int(t3 & 7);
+							if (w3 == 2) {
+								uint64_t k = 0;
+								if (!protoReadVarint(r, re, k) || r + k > re) {
+									break;
+								}
+								if (f3 == 1 && k >= 3 && r[0] == 'T' && r[1] == 'R' && r[2] == '_') {
+									sid.assign(reinterpret_cast<const char *>(r), size_t(k));
+								}
+								r += k;
+							} else if (!protoSkip(r, re, w3)) {
+								break;
+							}
+						}
+					}
+					q += m;
+				} else if (!protoSkip(q, qe, w2)) {
+					break;
+				}
+			}
+			return !sid.empty();
+		}
+		if (!protoSkip(p, end, wire)) {
+			return false;
+		}
+	}
+	return false;
+}
+
 std::string buildLiveKitAddTrackFrame(const std::string &cid) {
 	if (cid.empty()) {
 		return {};
@@ -714,6 +838,11 @@ std::string buildLiveKitSubscribeFrame(const std::vector<std::string> &sids) {
 		protoWriteString(inner, 1, sid);
 	}
 	protoWriteUint(inner, 2, 1);
+	for (const auto &sid : sids) {
+		std::vector<uint8_t> tracks;
+		protoWriteString(tracks, 2, sid);
+		protoWriteBytes(inner, 3, tracks);
+	}
 	std::vector<uint8_t> outer;
 	protoWriteBytes(outer, 6, inner);
 	return std::string(outer.begin(), outer.end());
@@ -728,9 +857,9 @@ std::string buildLiveKitTrackSettingsFrame(const std::vector<std::string> &sids)
 		protoWriteString(inner, 1, sid);
 	}
 	protoWriteUint(inner, 3, 0);
-	protoWriteUint(inner, 4, 320);
-	protoWriteUint(inner, 5, 240);
-	protoWriteUint(inner, 6, 5);
+	protoWriteUint(inner, 5, 176);
+	protoWriteUint(inner, 6, 144);
+	protoWriteUint(inner, 7, 15);
 	std::vector<uint8_t> outer;
 	protoWriteBytes(outer, 7, inner);
 	return std::string(outer.begin(), outer.end());
@@ -771,7 +900,7 @@ bool extractLiveKitMediaSections(const std::string &frame, int &numAudios, int &
 		}
 		const int field = int(tag >> 3);
 		const int wire = int(tag & 7);
-		if ((field == 24 || field == 25) && wire == 2) {
+		if ((field == 25 || field == 24) && wire == 2) {
 			uint64_t n = 0;
 			if (!protoReadVarint(p, end, n) || p + n > end) {
 				return false;
@@ -800,7 +929,7 @@ bool extractLiveKitMediaSections(const std::string &frame, int &numAudios, int &
 					break;
 				}
 			}
-			return numAudios > 0 || numVideos > 0;
+			return field == 25 || numAudios > 0 || numVideos > 0;
 		}
 		if (!protoSkip(p, end, wire)) {
 			return false;

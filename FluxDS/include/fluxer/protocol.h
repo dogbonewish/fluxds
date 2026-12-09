@@ -39,6 +39,8 @@ bool extractLiveKitLeave(const std::string &frame, int &reason, int &action);
 bool extractLiveKitSessionDescription(const std::string &frame, std::string &type, std::string &sdp, uint32_t &id);
 bool extractLiveKitTrickle(const std::string &frame, std::string &candidate, int &target);
 int extractLiveKitTrackSids(const std::string &frame, std::vector<std::string> &sids);
+bool extractLiveKitSubscriptionResult(const std::string &frame, std::string &sid, int &err);
+bool extractLiveKitPublishedSid(const std::string &frame, std::string &sid);
 std::string buildLiveKitAnswerFrame(const std::string &sdp, uint32_t id);
 std::string buildLiveKitOfferFrame(const std::string &sdp, uint32_t id);
 bool extractLiveKitMediaSections(const std::string &frame, int &numAudios, int &numVideos);

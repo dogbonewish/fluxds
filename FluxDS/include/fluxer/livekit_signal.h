@@ -126,6 +126,11 @@ class LiveKitSignal {
 	int recvVideo = 4;
 	int vp8Pt = 96;
 	uint32_t sdpId = 1;
+	uint64_t sdpSession = 0;
+	uint64_t sdpVersion = 2;
+	uint64_t renegotiateAt = 0;
+	int offersSent = 0;
+	std::vector<std::string> localSids;
 	int tcpFd = -1;
 	bool tcpConnecting = false;
 	bool tcpSent = false;

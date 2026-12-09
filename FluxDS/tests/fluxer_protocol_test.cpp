@@ -213,7 +213,7 @@ int main() {
 	                             "a=candidate:1 1 udp 2130706431 203.0.113.10 59586 typ host\r\n"
 	                             "m=audio 9 UDP/TLS/RTP/SAVPF 111 63\r\n"
 	                             "a=mid:1\r\n"
-	                             "a=sendrecv\r\n"
+	                             "a=sendonly\r\n"
 	                             "a=rtpmap:111 opus/48000/2\r\n"
 	                             "a=fmtp:111 minptime=10;useinbandfec=1\r\n"
 	                             "a=rtpmap:63 red/48000/2\r\n";
@@ -239,6 +239,8 @@ int main() {
 	assert(answerSdp.find("a=setup:active") != std::string::npos);
 	assert(answerSdp.find("a=recvonly") != std::string::npos);
 	assert(answerSdp.find("a=rtpmap:111 opus/48000/2") != std::string::npos);
+	assert(answerSdp.find("a=rtpmap:63 red/48000/2") != std::string::npos);
+	assert(answerSdp.find("a=fmtp:63 111/111") != std::string::npos);
 	assert(answerSdp.find("m=application") != std::string::npos);
 	assert(answerSdp.find("a=ice-ufrag:locufrag") != std::string::npos);
 
@@ -260,6 +262,9 @@ int main() {
 	assert(pubOffer.find("a=recvonly") != std::string::npos);
 	assert(pubOffer.find("a=mid:2") != std::string::npos);
 	assert(pubOffer.find("a=rtpmap:102 H264/90000") != std::string::npos);
+	assert(pubOffer.find("m=audio 9 UDP/TLS/RTP/SAVPF 63 111") != std::string::npos);
+	assert(pubOffer.find("a=rtpmap:63 red/48000/2") != std::string::npos);
+	assert(pubOffer.find("urn:ietf:params:rtp-hdrext:sdes:mid") != std::string::npos);
 	assert(pubOffer.find("a=mid:6") != std::string::npos);
 	assert(pubOffer.find("a=mid:7") != std::string::npos);
 	assert(pubOffer.find("msid:fluxds camera") == std::string::npos);
@@ -290,6 +295,29 @@ int main() {
 	const std::string sub = Fluxer::buildLiveKitSubscribeFrame(sids);
 	assert(!sub.empty());
 	assert((static_cast<unsigned char>(sub[0]) >> 3) == 6);
+
+	std::string subResult;
+	subResult.push_back('\xAA');
+	subResult.push_back('\x01');
+	subResult.push_back(10);
+	subResult.push_back('\x0A');
+	subResult.push_back(6);
+	subResult.append("TR_abc");
+	subResult.push_back('\x10');
+	subResult.push_back(1);
+	std::string subSid;
+	int subErr = -1;
+	assert(Fluxer::extractLiveKitSubscriptionResult(subResult, subSid, subErr));
+	assert(subSid == "TR_abc");
+	assert(subErr == 1);
+
+	std::string published = std::string("\x32\x0a\x12\x08", 4);
+	published.push_back('\x0A');
+	published.push_back(6);
+	published.append("TR_xyz");
+	std::string publishedSid;
+	assert(Fluxer::extractLiveKitPublishedSid(published, publishedSid));
+	assert(publishedSid == "TR_xyz");
 
 	std::string trickleInner;
 	const char candLine[] = "candidate:1 1 udp 1 203.0.113.9 9 typ host";
@@ -439,6 +467,9 @@ int main() {
 	na = nv = -1;
 	const char mediaEmpty[] = {'\xC2', 1, 0};
 	assert(!Fluxer::extractLiveKitMediaSections(std::string(mediaEmpty, sizeof(mediaEmpty)), na, nv));
+	const char mediaZero[] = {'\xCA', 1, 0};
+	assert(Fluxer::extractLiveKitMediaSections(std::string(mediaZero, sizeof(mediaZero)), na, nv));
+	assert(na == 0 && nv == 0);
 	assert(pubOffer.find("a=rtpmap:96 VP8/90000") != std::string::npos);
 
 	Fluxer::RemoteVideoTrack track;

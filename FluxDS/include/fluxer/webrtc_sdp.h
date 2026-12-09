@@ -21,6 +21,7 @@ struct SdpMedia {
 	std::string kind;
 	std::string mid;
 	std::string proto;
+	int port = 0;
 	std::vector<int> payloadTypes;
 	int opusPt = -1;
 	int redPt = -1;
@@ -48,6 +49,8 @@ struct SdpAnswerParams {
 	uint32_t audioSsrc = 0;
 	uint32_t videoSsrc = 0;
 	std::string audioCid = "mic";
+	std::string setup;
+	uint64_t sessionVersion = 2;
 	int recvAudio = 4;
 	int recvVideo = 4;
 };

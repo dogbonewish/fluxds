@@ -49,6 +49,11 @@ void LiveKitSignal::requestConnect(const std::string &endpoint, const std::strin
 	h264Pt = 102;
 	vp8Pt = 96;
 	sdpId = 1;
+	sdpSession = seed;
+	sdpVersion = 2;
+	renegotiateAt = 0;
+	offersSent = 0;
+	localSids.clear();
 	recvAudio = 4;
 	recvVideo = 4;
 	local.recvAudio = recvAudio;
@@ -770,16 +775,33 @@ void LiveKitSignal::subscribeTracks(const std::string &frame) {
 	if (extractLiveKitTrackSids(frame, sids) <= 0) {
 		return;
 	}
-	const std::string payload = buildLiveKitSubscribeFrame(sids);
+	std::vector<std::string> remote;
+	for (const auto &sid : sids) {
+		bool mine = false;
+		for (const auto &own : localSids) {
+			if (own == sid) {
+				mine = true;
+				break;
+			}
+		}
+		if (!mine) {
+			remote.push_back(sid);
+		}
+	}
+	if (remote.empty()) {
+		return;
+	}
+	const std::string payload = buildLiveKitSubscribeFrame(remote);
 	if (payload.empty() || !ws.sendBinary(std::vector<uint8_t>(payload.begin(), payload.end()))) {
 		Logger::log("[Voice] subscribe send failed");
 		return;
 	}
-	const std::string settings = buildLiveKitTrackSettingsFrame(sids);
+	const std::string settings = buildLiveKitTrackSettingsFrame(remote);
 	if (!settings.empty()) {
 		ws.sendBinary(std::vector<uint8_t>(settings.begin(), settings.end()));
 	}
-	Logger::log("[Voice] subscribe %d tracks", (int)sids.size());
+	Logger::log("[Voice] subscribe %d tracks", (int)remote.size());
+	renegotiateAt = osGetTime() + 500;
 }
 
 void LiveKitSignal::handleJoin(const std::string &frame) {
@@ -827,10 +849,42 @@ void LiveKitSignal::handleAnswer(const std::string &frame) {
 			}
 		}
 	}
-	Logger::log("[Voice] answer recv (%u bytes) opus=%d red=%d h264=%d vp8=%d ice=%d", (unsigned)sdp.size(), opusPt,
-	            redPt, h264Pt, vp8Pt, pub.fd);
+	int audioSend = 0;
+	int audioOther = 0;
+	int audioDead = 0;
+	int ssrcs = 0;
+	for (size_t at = 0; (at = sdp.find("a=ssrc:", at)) != std::string::npos; at += 7) {
+		ssrcs++;
+	}
+	for (const auto &m : remote.media) {
+		if (m.kind != "audio") {
+			continue;
+		}
+		if (m.port == 0) {
+			audioDead++;
+		} else if (m.direction == "sendonly" || m.direction == "sendrecv") {
+			audioSend++;
+		} else {
+			audioOther++;
+		}
+	}
+	Logger::log("[Voice] answer recv (%u bytes) opus=%d red=%d h264=%d vp8=%d ice=%d audioSend=%d audioOther=%d dead=%d ssrc=%d",
+	            (unsigned)sdp.size(), opusPt, redPt, h264Pt, vp8Pt, pub.fd, audioSend, audioOther, audioDead, ssrcs);
 	if (pub.fd < 0) {
 		startIce(pub, remote, 0, true);
+	} else {
+		if (!remote.iceUfrag.empty()) {
+			pub.remoteUfrag = remote.iceUfrag;
+		}
+		if (!remote.icePwd.empty()) {
+			pub.remotePwd = remote.icePwd;
+		}
+		for (const auto &c : remote.candidates) {
+			addRemote(pub, c, true);
+		}
+		if (!remote.candidates.empty()) {
+			sendIceChecks(pub);
+		}
 	}
 }
 
@@ -878,20 +932,28 @@ void LiveKitSignal::handleOffer(const std::string &frame) {
 		return;
 	}
 
-	if (sub.localUfrag.empty() || sub.localPwd.empty()) {
+	const bool onPublisher = pub.fd >= 0;
+	if (!onPublisher && (sub.localUfrag.empty() || sub.localPwd.empty())) {
 		const uint64_t seed = osGetTime() ^ 0x9e3779b97f4a7c15ULL;
 		sub.localUfrag = randomIceToken(8, seed);
 		sub.localPwd = randomIceToken(24, seed ^ 0x7f4a7c159e3779b9ULL);
 	}
-	if (!sub.dtls.ensureCert()) {
+	WebrtcDtls &cert = onPublisher ? pub.dtls : sub.dtls;
+	if (!cert.ensureCert()) {
 		Logger::log("[Voice] dtls cert failed");
 		return;
 	}
 	SdpAnswerParams local;
-	local.iceUfrag = sub.localUfrag;
-	local.icePwd = sub.localPwd;
-	local.fingerprint = sub.dtls.fingerprint();
-	local.sessionId = osGetTime();
+	local.iceUfrag = onPublisher ? pub.localUfrag : sub.localUfrag;
+	local.icePwd = onPublisher ? pub.localPwd : sub.localPwd;
+	local.fingerprint = cert.fingerprint();
+	local.sessionId = sdpSession ? sdpSession : osGetTime();
+	local.sessionVersion = ++sdpVersion;
+	if (onPublisher) {
+		local.setup = pub.dtls.connected() ? "passive" : "active";
+		local.audioSsrc = pubSsrc;
+		local.videoSsrc = vidSsrc;
+	}
 	sub.mid.clear();
 	for (const auto &m : offer.media) {
 		if (m.kind == "audio") {
@@ -924,7 +986,21 @@ void LiveKitSignal::handleOffer(const std::string &frame) {
 		Logger::log("[Voice] answer send failed");
 		return;
 	}
-	Logger::log("[Voice] sub answer sent (%u bytes, opus=%d)", (unsigned)answer.size(), opusPt);
+	Logger::log("[Voice] %s answer sent (%u bytes, opus=%d)", onPublisher ? "pub" : "sub", (unsigned)answer.size(),
+	            opusPt);
+	if (onPublisher) {
+		if (!offer.iceUfrag.empty()) {
+			pub.remoteUfrag = offer.iceUfrag;
+		}
+		if (!offer.icePwd.empty()) {
+			pub.remotePwd = offer.icePwd;
+		}
+		for (const auto &c : offer.candidates) {
+			addRemote(pub, c, true);
+		}
+		sendIceChecks(pub);
+		return;
+	}
 	{
 		std::lock_guard<std::mutex> lock(mutex);
 		if (state != State::DtlsConnected && state != State::Hearing) {
@@ -964,7 +1040,13 @@ void LiveKitSignal::handleSignal(std::string &msg) {
 	int numVideos = 0;
 	if (extractLiveKitMediaSections(msg, numAudios, numVideos)) {
 		Logger::log("[Voice] need media audio=%d video=%d have=%d/%d", numAudios, numVideos, recvAudio, recvVideo);
-		ensureRecvMedia(numAudios > 0 ? numAudios : recvAudio, numVideos > 0 ? numVideos : recvVideo);
+		if (numAudios > recvAudio) {
+			recvAudio = numAudios;
+		}
+		if (numVideos > recvVideo) {
+			recvVideo = numVideos;
+		}
+		renegotiateAt = osGetTime() + (pub.srtp.ready() ? 200 : 0);
 		return;
 	}
 
@@ -975,7 +1057,22 @@ void LiveKitSignal::handleSignal(std::string &msg) {
 		if (msg.size() >= 1) {
 			tag = uint64_t(msg[0]);
 			if ((msg[0] & 0x80) == 0 && (tag >> 3) == 6) {
-				Logger::log("[Voice] track published");
+				std::string sid;
+				if (extractLiveKitPublishedSid(msg, sid)) {
+					bool seen = false;
+					for (const auto &own : localSids) {
+						if (own == sid) {
+							seen = true;
+							break;
+						}
+					}
+					if (!seen) {
+						localSids.push_back(sid);
+					}
+					Logger::log("[Voice] track published %s", sid.c_str());
+				} else {
+					Logger::log("[Voice] track published");
+				}
 				return;
 			}
 		}
@@ -1007,6 +1104,19 @@ void LiveKitSignal::handleSignal(std::string &msg) {
 		}
 	}
 	std::lock_guard<std::mutex> lock(mutex);
+	std::string subSid;
+	int subErr = -1;
+	if (extractLiveKitSubscriptionResult(msg, subSid, subErr)) {
+		static int subLogs = 0;
+		if (subLogs < 6) {
+			subLogs++;
+			Logger::log("[Voice] subscribe result %s err=%d", subSid.c_str(), subErr);
+		}
+		if (pub.rtp == 0 && offersSent < 4 && renegotiateAt == 0) {
+			renegotiateAt = osGetTime() + 250;
+		}
+		return;
+	}
 	if (!msg.empty() && msg[0] == '{') {
 		Logger::log("[Voice] livekit json %.*s", (int)msg.size(), msg.c_str());
 	} else {
@@ -1024,7 +1134,11 @@ void LiveKitSignal::sendPublisherOffer(uint32_t id) {
 	local.iceUfrag = pub.localUfrag;
 	local.icePwd = pub.localPwd;
 	local.fingerprint = pub.dtls.fingerprint();
-	local.sessionId = osGetTime();
+	local.sessionId = sdpSession ? sdpSession : osGetTime();
+	local.sessionVersion = ++sdpVersion;
+	if (pub.dtls.connected()) {
+		local.setup = "passive";
+	}
 	local.audioSsrc = pubSsrc;
 	local.videoSsrc = vidSsrc;
 	local.audioCid = "mic";
@@ -1151,6 +1265,11 @@ void LiveKitSignal::poll() {
 	sub.dtls.poll();
 	if (pub.dtls.connected()) {
 		armSrtp(pub);
+		if (pub.srtp.ready() && renegotiateAt && osGetTime() >= renegotiateAt && offersSent < 6) {
+			renegotiateAt = 0;
+			offersSent++;
+			sendPublisherOffer(++sdpId);
+		}
 		sendMic();
 		sendCam();
 	}
@@ -1172,8 +1291,8 @@ void LiveKitSignal::poll() {
 			sendIceChecks(pub);
 			sendIceChecks(sub);
 			if (pub.dtls.connected() && !audio.hearing()) {
-				Logger::log("[Voice] waiting rtp opus=%d red=%d rx=%d/%d rtp=%d mic=%d tx=%d", opusPt, redPt, pub.rx,
-				            sub.rx, pub.rtp, mic.queued(), txLog);
+				Logger::log("[Voice] waiting rtp opus=%d red=%d rx=%d/%d rtp=%d/%d mic=%d tx=%d", opusPt, redPt, pub.rx,
+				            sub.rx, pub.rtp, sub.rtp, mic.queued(), txLog);
 			}
 		}
 	}
