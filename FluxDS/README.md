@@ -34,15 +34,21 @@ imported and deleted on launch.
 
 ## Build
 
-devkitPro (devkitARM, libctru, citro2d, citro3d, libcurl, mbedtls, zlib):
+devkitPro (devkitARM, libctru, citro2d, citro3d, libcurl, mbedtls, opus, zstd, zlib):
 
 ```sh
 make -j"$(nproc)"
 ```
 
+The first 3DS build compiles mbed TLS 2.28.8 with DTLS-SRTP into `portlibs-srtp/`
+(gitignored). Stock devkitARM leaves that switch off, so voice keying would not link.
+
 ```sh
 make test
 ```
+
+Host ICE helpers, separate from `make test`: `tests/stun_dump.cpp`,
+`tests/ice_host_check.py`, and `tests/livekit_ice_host.py` (needs a local LiveKit).
 
 ## License
 

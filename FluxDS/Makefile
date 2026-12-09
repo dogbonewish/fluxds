@@ -186,11 +186,14 @@ endif
 .PHONY: all clean cia bootstrap
 
 #---------------------------------------------------------------------------------
-all: bootstrap $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
+all: $(SRTPLIBS)/lib/libmbedtls.a bootstrap $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
-cia : bootstrap $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
+cia : $(SRTPLIBS)/lib/libmbedtls.a bootstrap $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile $@
+
+$(SRTPLIBS)/lib/libmbedtls.a: $(FLUXDS_ROOT)/tools/build-portlibs-srtp.sh
+	@bash $(FLUXDS_ROOT)/tools/build-portlibs-srtp.sh $(SRTPLIBS)
 
 bootstrap :
 	@mkdir -p $(BUILD)
