@@ -136,8 +136,10 @@ bool FluxerClient::connect(const std::string &token) {
 	isConnecting = true;
 	setState(ConnectionState::CONNECTING, "Starting network thread...");
 
-	if (networkThread.joinable()) {
-		networkThread.join();
+	if (networkThread) {
+		threadJoin(static_cast<Thread>(networkThread), UINT64_MAX);
+		threadFree(static_cast<Thread>(networkThread));
+		networkThread = nullptr;
 	}
 
 	{
@@ -145,8 +147,19 @@ bool FluxerClient::connect(const std::string &token) {
 		sendQueue.clear();
 	}
 
-	networkThread = std::thread(&FluxerClient::runNetworkThread, this, token);
+	networkThread = threadCreate(networkEntry, this, 256 * 1024, 0x3F, 0, false);
+	if (!networkThread) {
+		Logger::log("[Network] thread create failed");
+		isConnecting = false;
+		setState(ConnectionState::DISCONNECTED_ERROR, "Network thread failed");
+		return false;
+	}
 	return true;
+}
+
+void FluxerClient::networkEntry(void *self) {
+	auto *client = static_cast<FluxerClient *>(self);
+	client->runNetworkThread(client->token);
 }
 
 void FluxerClient::logout() {
@@ -175,7 +188,7 @@ void FluxerClient::logout() {
 void FluxerClient::disconnect() {
 	{
 		std::lock_guard<std::recursive_mutex> lock(clientMutex);
-		if (state == ConnectionState::DISCONNECTED && !networkThread.joinable()) {
+		if (state == ConnectionState::DISCONNECTED && !networkThread) {
 			return;
 		}
 
@@ -189,8 +202,10 @@ void FluxerClient::disconnect() {
 	}
 
 	// join without clientMutex; network thread may take it in callbacks.
-	if (networkThread.joinable()) {
-		networkThread.join();
+	if (networkThread) {
+		threadJoin(static_cast<Thread>(networkThread), UINT64_MAX);
+		threadFree(static_cast<Thread>(networkThread));
+		networkThread = nullptr;
 	}
 
 	{

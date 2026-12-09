@@ -208,6 +208,7 @@ class FluxerClient {
 	void sendResume();
 	void queueSend(const std::string &message);
 	void runNetworkThread(const std::string &token);
+	static void networkEntry(void *self);
 
 	void handleMessage(std::string &message);
 	void processMessage(std::string &message);
@@ -272,7 +273,7 @@ class FluxerClient {
 	bool stopWorker;
 	std::atomic<bool> authFailed{false};
 	std::thread workerThread;
-	std::thread networkThread;
+	void *networkThread = nullptr;
 
 	std::deque<std::string> messageQueue;
 	std::mutex queueMutex;
