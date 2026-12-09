@@ -69,6 +69,7 @@ void NetworkManager::init(int interactiveCount, int backgroundCount) {
 }
 
 void NetworkManager::shutdown() {
+	abortRequests.store(true);
 	{
 		std::lock_guard<std::mutex> lock(mutex);
 		stop = true;
@@ -137,6 +138,7 @@ void NetworkManager::workerThread(RequestPriority type) {
 	HttpClient client;
 	client.setVerifySSL(true);
 	client.setShareHandle(curlShare);
+	client.setAbortFlag(&abortRequests);
 
 	while (true) {
 		AsyncRequest req;

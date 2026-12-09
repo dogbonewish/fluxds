@@ -29,6 +29,10 @@ bool VoiceRx::start() {
 	ndspChnSetRate(0, float(kRate));
 	Logger::vfpSanitize();
 	ndspChnSetFormat(0, NDSP_FORMAT_STEREO_PCM16);
+	float mix[12] = {};
+	mix[0] = 1.f;
+	mix[1] = 1.f;
+	ndspChnSetMix(0, mix);
 
 	auto *wb = new ndspWaveBuf[kBufs];
 	std::memset(wb, 0, sizeof(ndspWaveBuf) * kBufs);
@@ -119,6 +123,19 @@ void *VoiceRx::decoderFor(uint32_t ssrc) {
 
 void VoiceRx::writePcm(const int16_t *src, int frames) {
 	auto *wb = static_cast<ndspWaveBuf *>(waveBufs);
+	int queued = 0;
+	for (int i = 0; i < kBufs; i++) {
+		if (wb[i].status != NDSP_WBUF_DONE && wb[i].status != NDSP_WBUF_FREE) {
+			queued++;
+		}
+	}
+	if (queued >= 3) {
+		ndspChnWaveBufClear(0);
+		for (int i = 0; i < kBufs; i++) {
+			wb[i].status = NDSP_WBUF_DONE;
+		}
+		nextBuf = 0;
+	}
 	int off = 0;
 	while (off < frames) {
 		ndspWaveBuf &b = wb[nextBuf];

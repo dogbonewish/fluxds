@@ -2,6 +2,7 @@
 #define NETWORK_MANAGER_H
 
 #include "network/http_client.h"
+#include <atomic>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
@@ -61,6 +62,7 @@ class NetworkManager {
 	std::mutex mutex;
 	std::condition_variable condition;
 	bool stop;
+	std::atomic<bool> abortRequests{false};
 
 	CURLSH *curlShare;
 	std::mutex dnsMutex;
