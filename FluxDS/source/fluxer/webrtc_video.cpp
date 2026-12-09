@@ -169,9 +169,6 @@ bool VoiceCam::start() {
 void VoiceCam::stop() {
 	pauseCapture();
 	started = false;
-	want.store(true);
-	useInner.store(true);
-	innerOn = true;
 	if (camBuf) {
 		free(camBuf);
 		camBuf = nullptr;
@@ -425,7 +422,7 @@ void VoiceVideoRx::stop() {
 		outBuf = nullptr;
 	}
 	fu.clear();
-	curSsrc = 0;
+	track = {};
 	{
 		std::lock_guard<std::mutex> lock(frameLock);
 		haveFrame.store(false);
@@ -474,6 +471,7 @@ void VoiceVideoRx::feedNal(const uint8_t *nal, int len) {
 	std::lock_guard<std::mutex> lock(frameLock);
 	std::memcpy(frame, outBuf, kRxW * kRxH * 2);
 	haveFrame.store(true);
+	track.haveFrame = true;
 	if (txLog < 3) {
 		txLog++;
 		Logger::log("[Voice] mvd frame %dx%d <- %dx%d", kRxW, kRxH, inW, inH);
@@ -487,11 +485,33 @@ void VoiceVideoRx::pushRtp(uint32_t ssrc, const uint8_t *pay, int len, bool mark
 	if (!started && !start()) {
 		return;
 	}
-	if (curSsrc == 0) {
-		curSsrc = ssrc;
-		Logger::log("[Voice] remote video ssrc=%u", (unsigned)ssrc);
-	} else if (ssrc != curSsrc) {
+	bool switched = false;
+	const uint32_t prev = track.ssrc;
+	if (!acceptRemoteVideoSsrc(track, ssrc, osGetTime(), switched)) {
 		return;
+	}
+	if (prev == 0) {
+		Logger::log("[Voice] remote video ssrc=%u", (unsigned)ssrc);
+	}
+	if (switched) {
+		Logger::log("[Voice] remote video switch %u -> %u", (unsigned)prev, (unsigned)ssrc);
+		fu.clear();
+		if (started) {
+			mvdstdExit();
+			started = false;
+		}
+		if (inBuf) {
+			linearFree(inBuf);
+			inBuf = nullptr;
+		}
+		if (outBuf) {
+			linearFree(outBuf);
+			outBuf = nullptr;
+		}
+		haveFrame.store(false);
+		if (!start()) {
+			return;
+		}
 	}
 	std::vector<std::vector<uint8_t>> nals;
 	depacketizeH264(pay, len, marker, fu, nals);

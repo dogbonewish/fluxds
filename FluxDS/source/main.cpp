@@ -68,6 +68,9 @@ int main(int argc, char **argv) {
 		UI::ScreenManager::getInstance().render();
 	}
 
+	gspWaitForVBlank();
+	gspWaitForVBlank();
+
 	UI::ScreenManager::getInstance().shutdown();
 	UI::ImageManager::getInstance().shutdown();
 	Fluxer::FluxerClient::getInstance().shutdown();

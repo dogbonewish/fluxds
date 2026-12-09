@@ -6,10 +6,13 @@
 #include <cmath>
 #include <cstring>
 #include <malloc.h>
+#include <mutex>
 
 namespace UI {
 namespace Brand {
 
+static std::mutex micMu;
+static bool micClaimed = false;
 static bool micOn = false;
 static uint8_t *micBuf = nullptr;
 static uint32_t micBytes = 0;
@@ -22,7 +25,7 @@ static const uint32_t kMicCap = 0x4000;
 static const float kPi = 3.14159265f;
 static const float kBouncePeriod = 1.15f;
 
-void releaseMic() {
+static void stopMicLocked() {
 	if (!micOn) {
 		return;
 	}
@@ -34,6 +37,25 @@ void releaseMic() {
 	}
 	micOn = false;
 	level = 0.0f;
+}
+
+void releaseMic() {
+	std::lock_guard<std::mutex> lock(micMu);
+	if (micClaimed) {
+		return;
+	}
+	stopMicLocked();
+}
+
+void claimMic() {
+	std::lock_guard<std::mutex> lock(micMu);
+	stopMicLocked();
+	micClaimed = true;
+}
+
+void releaseMicClaim() {
+	std::lock_guard<std::mutex> lock(micMu);
+	micClaimed = false;
 }
 
 static void startMic() {
@@ -72,6 +94,11 @@ static void startMic() {
 void tick() {
 	Logger::vfpSanitize();
 	bounceT += 1.0f / 60.0f;
+	std::lock_guard<std::mutex> lock(micMu);
+	if (micClaimed) {
+		level *= 0.92f;
+		return;
+	}
 	startMic();
 	if (!micOn || !micBuf || micBytes == 0) {
 		level *= 0.92f;
@@ -147,12 +174,12 @@ void drawMark(float x, float y, float size) {
 	sub.width = (u16)info.originalW;
 	sub.height = (u16)info.originalH;
 	sub.left = 0.0f;
-	sub.top = 1.0f;
+	sub.top = 0.0f;
 	sub.right = uMax;
-	sub.bottom = 1.0f - vMax;
+	sub.bottom = vMax;
 	C2D_Image img = {tex, &sub};
 	const float sc = s / (float)info.originalH;
-	C2D_DrawImageAtRotated(img, x, y, 0.5f, 0.0f, nullptr, sc * squash, sc);
+	C2D_DrawImageAtRotated(img, x, y, 0.5f, -kPi / 2.0f, nullptr, sc, sc * squash);
 }
 
 } // namespace Brand

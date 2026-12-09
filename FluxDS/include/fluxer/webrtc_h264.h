@@ -14,6 +14,17 @@ void packetizeH264(const uint8_t *nal, int nalLen, uint8_t pt, uint16_t &seq, ui
 void depacketizeH264(const uint8_t *pay, int len, bool marker, std::vector<uint8_t> &fu,
                      std::vector<std::vector<uint8_t>> &nals);
 
+struct RemoteVideoTrack {
+	uint32_t ssrc = 0;
+	uint64_t lastMs = 0;
+	bool haveFrame = false;
+};
+
+constexpr uint64_t kRemoteVideoGraceMs = 400;
+constexpr uint64_t kRemoteVideoStaleMs = 1500;
+
+bool acceptRemoteVideoSsrc(RemoteVideoTrack &track, uint32_t ssrc, uint64_t nowMs, bool &switched);
+
 } // namespace Fluxer
 
 #endif

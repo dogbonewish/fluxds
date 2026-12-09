@@ -320,6 +320,7 @@ void FluxerClient::runNetworkThread(const std::string &token) {
 		}
 	}
 
+	voiceRtc.closeNow();
 	Logger::log("[Network] Thread stopped");
 }
 
@@ -2507,6 +2508,7 @@ void FluxerClient::joinVoiceChannel(const std::string &guildId, const std::strin
 	if (channelId.empty()) {
 		return;
 	}
+	voiceRtc.setCameraEnabled(false);
 	voiceRtc.requestDisconnect();
 	{
 		std::lock_guard<std::recursive_mutex> lock(clientMutex);
@@ -2544,6 +2546,7 @@ void FluxerClient::maybeRetryVoiceJoin() {
 }
 
 void FluxerClient::leaveVoiceChannel() {
+	voiceRtc.setCameraEnabled(false);
 	std::string guildId;
 	std::string connectionId;
 	{

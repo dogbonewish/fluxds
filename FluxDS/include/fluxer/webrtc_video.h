@@ -1,6 +1,8 @@
 #ifndef WEBRTC_VIDEO_H
 #define WEBRTC_VIDEO_H
 
+#include "fluxer/webrtc_h264.h"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -32,7 +34,7 @@ class VoiceCam {
 	void configure(uint32_t select);
 	void storePreview();
 
-	std::atomic<bool> want{true};
+	std::atomic<bool> want{false};
 	std::atomic<bool> useInner{true};
 	bool started = false;
 	bool camOn = false;
@@ -65,7 +67,7 @@ class VoiceVideoRx {
 	bool started = false;
 	std::atomic<bool> haveFrame{false};
 	bool new3ds = false;
-	uint32_t curSsrc = 0;
+	RemoteVideoTrack track;
 	int inW = 320;
 	int inH = 240;
 	uint8_t *inBuf = nullptr;

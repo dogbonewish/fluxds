@@ -153,4 +153,31 @@ void depacketizeH264(const uint8_t *pay, int len, bool marker, std::vector<uint8
 	}
 }
 
+bool acceptRemoteVideoSsrc(RemoteVideoTrack &track, uint32_t ssrc, uint64_t nowMs, bool &switched) {
+	switched = false;
+	if (ssrc == 0) {
+		return false;
+	}
+	if (track.ssrc == 0) {
+		track.ssrc = ssrc;
+		track.lastMs = nowMs;
+		track.haveFrame = false;
+		return true;
+	}
+	if (ssrc == track.ssrc) {
+		track.lastMs = nowMs;
+		return true;
+	}
+	const uint64_t silent = nowMs >= track.lastMs ? nowMs - track.lastMs : 0;
+	const uint64_t limit = track.haveFrame ? kRemoteVideoStaleMs : kRemoteVideoGraceMs;
+	if (silent < limit) {
+		return false;
+	}
+	switched = true;
+	track.ssrc = ssrc;
+	track.lastMs = nowMs;
+	track.haveFrame = false;
+	return true;
+}
+
 } // namespace Fluxer

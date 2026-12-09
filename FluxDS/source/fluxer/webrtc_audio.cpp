@@ -173,11 +173,12 @@ bool VoiceTx::start() {
 	if (started) {
 		return true;
 	}
-	UI::Brand::releaseMic();
+	UI::Brand::claimMic();
 	int err = 0;
 	OpusEncoder *enc = opus_encoder_create(kRate, kCh, OPUS_APPLICATION_VOIP, &err);
 	if (!enc || err != OPUS_OK) {
 		Logger::log("[Voice] opus enc %d", err);
+		UI::Brand::releaseMicClaim();
 		return false;
 	}
 	opus_encoder_ctl(enc, OPUS_SET_BITRATE(32000));
@@ -187,6 +188,7 @@ bool VoiceTx::start() {
 	micBuf = static_cast<uint8_t *>(memalign(0x1000, kMicBytes));
 	if (!micBuf) {
 		opus_encoder_destroy(enc);
+		UI::Brand::releaseMicClaim();
 		return false;
 	}
 	std::memset(micBuf, 0, kMicBytes);
@@ -195,6 +197,7 @@ bool VoiceTx::start() {
 		free(micBuf);
 		micBuf = nullptr;
 		opus_encoder_destroy(enc);
+		UI::Brand::releaseMicClaim();
 		return false;
 	}
 	MICU_SetPower(true);
@@ -207,6 +210,7 @@ bool VoiceTx::start() {
 		free(micBuf);
 		micBuf = nullptr;
 		opus_encoder_destroy(enc);
+		UI::Brand::releaseMicClaim();
 		return false;
 	}
 	const Result start = MICU_StartSampling(MICU_ENCODING_PCM16_SIGNED, MICU_SAMPLE_RATE_32730, 0, micBytes, true);
@@ -216,6 +220,7 @@ bool VoiceTx::start() {
 		free(micBuf);
 		micBuf = nullptr;
 		opus_encoder_destroy(enc);
+		UI::Brand::releaseMicClaim();
 		return false;
 	}
 	opus = enc;
@@ -242,6 +247,7 @@ void VoiceTx::stop() {
 	}
 	pending.clear();
 	started = false;
+	UI::Brand::releaseMicClaim();
 }
 
 void VoiceTx::drainMic() {

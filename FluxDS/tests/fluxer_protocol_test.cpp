@@ -441,6 +441,30 @@ int main() {
 	assert(!Fluxer::extractLiveKitMediaSections(std::string(mediaEmpty, sizeof(mediaEmpty)), na, nv));
 	assert(pubOffer.find("a=rtpmap:96 VP8/90000") != std::string::npos);
 
+	Fluxer::RemoteVideoTrack track;
+	bool switched = false;
+	assert(!Fluxer::acceptRemoteVideoSsrc(track, 0, 1000, switched));
+	assert(Fluxer::acceptRemoteVideoSsrc(track, 11, 1000, switched));
+	assert(!switched);
+	assert(track.ssrc == 11);
+	assert(Fluxer::acceptRemoteVideoSsrc(track, 11, 1100, switched));
+	assert(!switched);
+	assert(track.lastMs == 1100);
+	assert(!Fluxer::acceptRemoteVideoSsrc(track, 22, 1100 + Fluxer::kRemoteVideoGraceMs - 1, switched));
+	assert(Fluxer::acceptRemoteVideoSsrc(track, 22, 1100 + Fluxer::kRemoteVideoGraceMs, switched));
+	assert(switched);
+	assert(track.ssrc == 22);
+	assert(!track.haveFrame);
+	track.haveFrame = true;
+	switched = false;
+	assert(Fluxer::acceptRemoteVideoSsrc(track, 22, 3000, switched));
+	assert(!switched);
+	assert(!Fluxer::acceptRemoteVideoSsrc(track, 33, 3000 + Fluxer::kRemoteVideoStaleMs - 1, switched));
+	assert(Fluxer::acceptRemoteVideoSsrc(track, 33, 3000 + Fluxer::kRemoteVideoStaleMs, switched));
+	assert(switched);
+	assert(track.ssrc == 33);
+	assert(!track.haveFrame);
+
 	std::cout << "Fluxer protocol checks passed\n";
 	return 0;
 }
