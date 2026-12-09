@@ -50,6 +50,21 @@ struct Channel {
 };
 
 /** Per-user slowmode countdown for a channel (from GET /channels/{id}/slowmode). */
+struct VoiceState {
+	std::string guild_id;
+	std::string channel_id;
+	std::string user_id;
+	std::string connection_id;
+	std::string session_id;
+	std::string display_name;
+	bool mute = false;
+	bool deaf = false;
+	bool self_mute = false;
+	bool self_deaf = false;
+	bool self_video = false;
+	bool self_stream = false;
+};
+
 struct ChannelSlowmode {
 	int rate_limit_per_user = 0;
 	bool can_bypass = false;

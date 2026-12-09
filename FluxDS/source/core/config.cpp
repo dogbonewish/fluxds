@@ -22,7 +22,7 @@
 
 Config::Config()
     : currentAccountIndex(-1), timezoneOffset(0), language("en_US"), themeType(0), typingIndicatorEnabled(true),
-      fileLoggingEnabled(false), disclaimerAccepted(false), sslVerificationDisabled(false), showAvatars(true),
+      fileLoggingEnabled(true), disclaimerAccepted(false), sslVerificationDisabled(false), showAvatars(true),
       showServerIcons(true), customThemeEnabled(false), selectedThemeName("") {
 	customTheme = getDarkPreset();
 	customTheme.name = "Custom Theme";
@@ -32,28 +32,28 @@ Theme Config::getDarkPreset() {
 	Theme t;
 	t.name = "Dark Mode";
 	t.author = "FluxDS Team";
-	t.bg = 0xFF383331;
-	t.bg_dark = 0xFF312D2B;
-	t.bg_light = 0xFF494240;
-	t.accent = 0xFFF26558;
-	t.selection = 0xFFF26558;
-	t.separator = 0xFFA49B94;
+	t.bg = 0xFF1F1516;
+	t.bg_dark = 0xFF160D0E;
+	t.bg_light = 0xFF322324;
+	t.accent = 0xFFD94146;
+	t.selection = 0xFFD94146;
+	t.separator = 0xFF6A5A78;
 	t.header_border = 0x1EFFFFFF;
 	t.overlay = 0x96000000;
 	t.pure_white = 0xFFFFFFFF;
 
 	t.text = 0xFFFFFFFF;
-	t.text_muted = 0xFFA49B94;
-	t.link = 0xFFFEBA49;
+	t.text_muted = 0xFFC0A6A8;
+	t.link = 0xFFE8C09A;
 
-	t.embed_bg = 0xFF312D2B;
-	t.embed_media_bg = 0xFF383331;
-	t.reaction_bg = 0xFF494240;
-	t.reaction_me_bg = 0xFF8B6447;
-	t.input_bg = 0xFF252220;
+	t.embed_bg = 0xFF160D0E;
+	t.embed_media_bg = 0xFF1F1516;
+	t.reaction_bg = 0xFF322324;
+	t.reaction_me_bg = 0xFF6A3A58;
+	t.input_bg = 0xFF140A0C;
 
 	t.success = 0xFF6DB143;
-	t.error = 0xFF4D47F0;
+	t.error = 0xFF4747F0;
 	return t;
 }
 
@@ -62,27 +62,27 @@ Theme Config::getLightPreset() {
 	t.name = "Light Mode";
 	t.author = "FluxDS Team";
 	t.bg = 0xFFFFFFFF;
-	t.bg_dark = 0xFFF5F3F2;
-	t.bg_light = 0xFFE5E2E0;
-	t.accent = 0xFFF26558;
-	t.selection = 0xFFF26558;
-	t.separator = 0xFF58504E;
+	t.bg_dark = 0xFFF4F2FA;
+	t.bg_light = 0xFFE8E4F4;
+	t.accent = 0xFFD94146;
+	t.selection = 0xFFD94146;
+	t.separator = 0xFF7A7488;
 	t.header_border = 0x1EFFFFFF;
 	t.overlay = 0x96000000;
 	t.pure_white = 0xFFFFFFFF;
 
-	t.text = 0xFF070606;
-	t.text_muted = 0xFF58504E;
-	t.link = 0xFFFEBA49;
+	t.text = 0xFF16141C;
+	t.text_muted = 0xFF58506A;
+	t.link = 0xFFD94146;
 
-	t.embed_bg = 0xFFFBFBFB;
-	t.embed_media_bg = 0xFFF5F3F2;
-	t.reaction_bg = 0xFFE0E2E5;
-	t.reaction_me_bg = 0xFFFAEAED;
-	t.input_bg = 0xFFE5E2E0;
+	t.embed_bg = 0xFFFBFBFE;
+	t.embed_media_bg = 0xFFF4F2FA;
+	t.reaction_bg = 0xFFE8E4F4;
+	t.reaction_me_bg = 0xFFD8D0F0;
+	t.input_bg = 0xFFE8E4F4;
 
 	t.success = 0xFF6DB143;
-	t.error = 0xFF4D47F0;
+	t.error = 0xFF4747F0;
 	return t;
 }
 

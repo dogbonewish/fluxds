@@ -2,7 +2,6 @@
 #include "stb_image.h"
 
 #include "utils/image_utils.h"
-#include <cmath>
 #include <malloc.h>
 #include <string.h>
 
@@ -39,13 +38,18 @@ TiledData decodeToTiled(const unsigned char *data, size_t size, int maxWidth, in
 	int targetW = w;
 	int targetH = h;
 	if (!noResize && (targetW > maxWidth || targetH > maxHeight)) {
-		float ratio = (float)w / h;
-		if (w > h) {
+		if (w * maxHeight > h * maxWidth) {
 			targetW = maxWidth;
-			targetH = maxWidth / ratio;
+			targetH = h > 0 ? (maxWidth * h) / w : 1;
 		} else {
 			targetH = maxHeight;
-			targetW = maxHeight * ratio;
+			targetW = w > 0 ? (maxHeight * w) / h : 1;
+		}
+		if (targetW < 1) {
+			targetW = 1;
+		}
+		if (targetH < 1) {
+			targetH = 1;
 		}
 	}
 

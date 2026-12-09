@@ -1,9 +1,11 @@
 #ifndef FLUXER_CLIENT_H
 #define FLUXER_CLIENT_H
 
+#include "fluxer/livekit_signal.h"
 #include "fluxer/types.h"
 #include "network/websocket_client.h"
 #include <atomic>
+#include <cstdint>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -145,6 +147,26 @@ class FluxerClient {
 	void submitMFA(const std::string &ticket, const std::string &code, LoginCallback cb);
 
 	void sendLazyRequest(const std::string &guildId, const std::string &channelId);
+	void syncGuild(const std::string &guildId);
+
+	enum class VoiceMediaState { Idle, WaitingServer, Signaling, NeedWebrtc, IceChecking, IceUp, DtlsUp, Hearing, Failed };
+
+	void joinVoiceChannel(const std::string &guildId, const std::string &channelId);
+	void leaveVoiceChannel();
+	bool isInVoiceChannel(const std::string &channelId) const;
+	bool voiceTransportActive() const;
+	VoiceMediaState getVoiceMediaState() const;
+	void setVoiceCameraEnabled(bool on) { voiceRtc.setCameraEnabled(on); }
+	void setVoiceCameraInner(bool inner) { voiceRtc.setCameraInner(inner); }
+	bool voiceCameraEnabled() const { return voiceRtc.cameraEnabled(); }
+	bool voiceCameraInner() const { return voiceRtc.cameraInner(); }
+	bool copyVoicePreview(uint8_t *rgb565, int max, int &w, int &h) { return voiceRtc.copyPreview(rgb565, max, w, h); }
+	bool copyVoiceRemote(uint8_t *rgb565, int max, int &w, int &h) { return voiceRtc.copyRemote(rgb565, max, w, h); }
+	bool voiceRemoteHasFrame() const { return voiceRtc.remoteVideo(); }
+	std::string getJoinedVoiceChannelId() const;
+	std::vector<VoiceState> getVoiceStatesInChannel(const std::string &channelId) const;
+	int countVoiceUsers(const std::string &channelId) const;
+	std::string getVoiceDebug() const;
 
 	bool canSendMessage(const std::string &channelId);
 	bool canManageMessages(const std::string &channelId);
@@ -208,6 +230,13 @@ class FluxerClient {
 	void handlePresenceUpdate(const rapidjson::Value &d);
 	void handleUserSettingsUpdate(const rapidjson::Value &d);
 	void handleSessionsReplace(const rapidjson::Value &d);
+	void handleVoiceStateUpdate(const rapidjson::Value &d);
+	void handleVoiceServerUpdate(const rapidjson::Value &d);
+	void handlePassiveUpdates(const rapidjson::Value &d);
+	void maybeRetryVoiceJoin();
+	void upsertVoiceState(const rapidjson::Value &d, const std::string &fallbackGuildId = "");
+	void replaceGuildVoiceStates(const std::string &guildId, const rapidjson::Value &guildObj);
+	VoiceState parseVoiceState(const rapidjson::Value &d) const;
 	void parseGuildObject(const rapidjson::Value &gObj, Guild &guild, const std::string &userId);
 	void parseChannelObject(const rapidjson::Value &cObj, Channel &channel);
 	void parseOverwrites(const rapidjson::Value &ows, std::vector<Overwrite> &overwrites);
@@ -259,6 +288,7 @@ class FluxerClient {
 	std::string selectedChannelId;
 
 	Network::WebSocketClient ws;
+	LiveKitSignal voiceRtc;
 
 	mutable std::recursive_mutex clientMutex;
 
@@ -271,6 +301,15 @@ class FluxerClient {
 
 	std::map<std::string, std::vector<TypingUser>> typingUsers;
 	std::map<std::string, ChannelSlowmode> slowmodeByChannel;
+	std::vector<VoiceState> voiceStates;
+	std::string voiceConnectionId;
+	std::string voiceChannelId;
+	std::string voiceGuildId;
+	std::string voiceEndpoint;
+	std::string voiceToken;
+	std::string voiceDebug;
+	uint64_t voiceJoinAt = 0;
+	bool voiceJoinRetry = false;
 };
 
 } // namespace Fluxer

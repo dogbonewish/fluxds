@@ -1,6 +1,7 @@
 #include "ui/about_screen.h"
 #include "core/config.h"
 #include "core/i18n.h"
+#include "ui/brand.h"
 #include "ui/image_manager.h"
 #include "ui/screen_manager.h"
 #include "utils/message_utils.h"
@@ -18,9 +19,6 @@ void AboutScreen::onEnter() {
 }
 
 void AboutScreen::update() {
-	animTimer += 0.02f;
-	logoBounce = std::sin(animTimer) * 5.0f;
-
 	u32 kDown = hidKeysDown();
 	u32 kHeld = hidKeysHeld();
 
@@ -76,32 +74,18 @@ void AboutScreen::renderTop(C3D_RenderTarget *target) {
 	float centerX = 200.0f;
 	float centerY = 120.0f;
 
-	drawCircle(350, 40, 0.1f, 60.0f, C2D_Color32(88, 101, 242, 40));
-	drawCircle(50, 200, 0.1f, 80.0f, C2D_Color32(235, 69, 158, 30));
+	drawCircle(350, 40, 0.1f, 60.0f, C2D_Color32(70, 65, 217, 40));
+	drawCircle(50, 200, 0.1f, 80.0f, C2D_Color32(91, 86, 232, 28));
 
-	C3D_Tex *logo = ImageManager::getInstance().getLocalImage("romfs:/fluxer.png", true);
-	if (logo) {
-		ImageManager::ImageInfo info = ImageManager::getInstance().getImageInfo("romfs:/fluxer.png");
-		Tex3DS_SubTexture sub;
-		sub.width = (u16)info.originalW;
-		sub.height = (u16)info.originalH;
-		sub.left = 0.0f;
-		sub.top = 0.0f;
-		sub.right = (float)info.originalW / logo->width;
-		sub.bottom = (float)info.originalH / logo->height;
-		C2D_Image img = {logo, &sub};
+	Brand::drawMark(centerX, centerY - 28.0f, 80.0f);
 
-		float scale = 80.0f / info.originalW;
-		C2D_DrawImageAtRotated(img, centerX, centerY - 20.0f + logoBounce, 0.5f, -M_PI / 2.0f, nullptr, scale, scale);
-	}
-
-	drawCenteredRichText(centerY + 30.0f, 0.5f, 0.8f, 0.8f, ScreenManager::colorText(), "FluxDS", 400.0f);
+	drawCenteredRichText(centerY + 36.0f, 0.5f, 0.8f, 0.8f, ScreenManager::colorText(), "FluxDS", 400.0f);
 
 	std::string verStr = "Version " + std::string(APP_VERSION);
-	drawCenteredText(centerY + 55.0f, 0.5f, 0.5f, 0.5f, ScreenManager::colorTextMuted(), verStr, 400.0f);
+	drawCenteredText(centerY + 61.0f, 0.5f, 0.5f, 0.5f, ScreenManager::colorTextMuted(), verStr, 400.0f);
 
 	float lineW = 100.0f;
-	C2D_DrawRectSolid(centerX - lineW / 2, centerY + 25.0f, 0.5f, lineW, 2.0f, ScreenManager::colorAccent());
+	C2D_DrawRectSolid(centerX - lineW / 2, centerY + 31.0f, 0.5f, lineW, 2.0f, ScreenManager::colorAccent());
 }
 
 void AboutScreen::renderBottom(C3D_RenderTarget *target) {
@@ -161,7 +145,7 @@ void AboutScreen::renderBottom(C3D_RenderTarget *target) {
 	y += 13.0f;
 	drawRichText(x + 8.0f, y, 0.5f, 0.36f, 0.36f, ScreenManager::colorLink(), "https://github.com/2b-zipper/TriCord");
 	y += 13.0f;
-	drawRichText(x + 8.0f, y, 0.5f, 0.36f, 0.36f, ScreenManager::colorLink(), "https://fluxer.app");
+	drawRichText(x + 8.0f, y, 0.5f, 0.36f, 0.36f, ScreenManager::colorLink(), "https://fluxer.com");
 
 	y += 25.0f;
 	C2D_DrawRectSolid(x, y, 0.5f, 280.0f, 1.0f, ScreenManager::colorSeparator());
