@@ -89,6 +89,7 @@ class LiveKitSignal {
 	void armSrtp(IceLink &link);
 	void sendMic();
 	void sendCam();
+	void maybePublishCamera();
 	void ensureRecvAudio(int n);
 	void ensureRecvMedia(int aud, int vid);
 	void sendPublisherOffer(uint32_t id);
@@ -115,6 +116,7 @@ class LiveKitSignal {
 	uint32_t rtpTs = 0;
 	uint32_t vidTs = 0;
 	bool rtpMarked = false;
+	bool cameraAnnounced = false;
 	int txLog = 0;
 	int camLog = 0;
 	int opusPt = 111;

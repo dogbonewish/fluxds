@@ -114,6 +114,7 @@ void LiveKitSignal::stopLink(IceLink &link) {
 void LiveKitSignal::stopIce() {
 	cam.stop();
 	vidRx.stop();
+	cameraAnnounced = false;
 	Logger::vfpSanitize();
 	stopLink(pub);
 	stopLink(sub);
@@ -282,7 +283,24 @@ void LiveKitSignal::sendMic() {
 	}
 }
 
+void LiveKitSignal::maybePublishCamera() {
+	if (cameraAnnounced || !cam.wanted() || vidSsrc == 0 || !ws.isConnected()) {
+		return;
+	}
+	const State st = getState();
+	if (st == State::Idle || st == State::Connecting || st == State::Open || st == State::Failed) {
+		return;
+	}
+	const std::string camAdd = buildLiveKitAddCameraTrackFrame(vidSsrc);
+	if (camAdd.empty() || !ws.sendBinary(std::vector<uint8_t>(camAdd.begin(), camAdd.end()))) {
+		return;
+	}
+	cameraAnnounced = true;
+	Logger::log("[Voice] publish camera");
+}
+
 void LiveKitSignal::sendCam() {
+	maybePublishCamera();
 	cam.apply();
 	if (!cam.sending() || pub.fd < 0 || !pub.srtpTx.ready() || vidSsrc == 0 || !pub.havePeer) {
 		return;
@@ -776,11 +794,7 @@ void LiveKitSignal::handleJoin(const std::string &frame) {
 		ws.sendBinary(std::vector<uint8_t>(add.begin(), add.end()));
 		Logger::log("[Voice] publish mic");
 	}
-	const std::string camAdd = buildLiveKitAddCameraTrackFrame(vidSsrc);
-	if (!camAdd.empty()) {
-		ws.sendBinary(std::vector<uint8_t>(camAdd.begin(), camAdd.end()));
-		Logger::log("[Voice] publish camera");
-	}
+	maybePublishCamera();
 }
 
 void LiveKitSignal::handleAnswer(const std::string &frame) {
@@ -1128,6 +1142,7 @@ void LiveKitSignal::poll() {
 
 	if (ws.isConnected()) {
 		ws.poll();
+		maybePublishCamera();
 	}
 	recvIce(pub);
 	recvIce(sub);
