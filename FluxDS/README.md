@@ -26,7 +26,7 @@ https://github.com/dogbonewish/fluxds/releases
 ## Login
 
 Handoff shows a short code. Open
-`https://web.fluxer.app/login?desktop_handoff=1`, sign in, enter the code,
+`https://fluxer.com/login?desktop_handoff=1`, sign in, enter the code,
 approve.
 
 Dev recovery: put a session token in `sdmc:/3ds/FluxDS/token.txt`. It gets
