@@ -465,6 +465,16 @@ int main() {
 	assert(track.ssrc == 33);
 	assert(!track.haveFrame);
 
+	const uint8_t sps176[] = {0x67, 0x42, 0x00, 0x1e, 0xf4, 0x16, 0x27, 0x20};
+	int spsW = 0;
+	int spsH = 0;
+	assert(Fluxer::h264SpsDimensions(sps176, int(sizeof(sps176)), spsW, spsH));
+	assert(spsW == 176 && spsH == 144);
+	const uint8_t sps640[] = {0x67, 0x42, 0x00, 0x1e, 0xf4, 0x05, 0x01, 0xef, 0xe8};
+	assert(Fluxer::h264SpsDimensions(sps640, int(sizeof(sps640)), spsW, spsH));
+	assert(spsW == 640 && spsH == 480);
+	assert(!Fluxer::h264SpsDimensions(sps176, 3, spsW, spsH));
+
 	std::cout << "Fluxer protocol checks passed\n";
 	return 0;
 }

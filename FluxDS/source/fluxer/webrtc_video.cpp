@@ -300,75 +300,12 @@ static const int kRxW = 320;
 static const int kRxH = 240;
 static const int kNalMax = 0x40000;
 
-static int readBit(const uint8_t *p, int len, int &bit) {
-	if (bit / 8 >= len) {
-		return 0;
-	}
-	const int v = (p[bit / 8] >> (7 - (bit & 7))) & 1;
-	bit++;
-	return v;
-}
-
-static int readUe(const uint8_t *p, int len, int &bit) {
-	int z = 0;
-	while (readBit(p, len, bit) == 0) {
-		z++;
-		if (z > 31) {
-			return 0;
-		}
-	}
-	int v = 0;
-	for (int i = 0; i < z; i++) {
-		v = (v << 1) | readBit(p, len, bit);
-	}
-	return ((1 << z) - 1) + v;
-}
-
 VoiceVideoRx::~VoiceVideoRx() { stop(); }
 
 bool VoiceVideoRx::parseSps(const uint8_t *nal, int len) {
-	if (!nal || len < 4 || (nal[0] & 0x1f) != 7) {
-		return false;
-	}
-	int bit = 8;
-	const int profile = nal[1];
-	bit = 24;
-	readUe(nal, len, bit);
-	if (profile == 100 || profile == 110 || profile == 122 || profile == 244 || profile == 44 || profile == 83 ||
-	    profile == 86 || profile == 118 || profile == 128 || profile == 138) {
-		const int chroma = readUe(nal, len, bit);
-		if (chroma == 3) {
-			readBit(nal, len, bit);
-		}
-		readUe(nal, len, bit);
-		readUe(nal, len, bit);
-		readBit(nal, len, bit);
-		if (readBit(nal, len, bit)) {
-			for (int i = 0; i < (chroma != 3 ? 8 : 12); i++) {
-				if (readBit(nal, len, bit)) {
-					return false;
-				}
-			}
-		}
-	}
-	readUe(nal, len, bit);
-	const int poc = readUe(nal, len, bit);
-	if (poc == 0) {
-		readUe(nal, len, bit);
-	} else if (poc == 1) {
-		readBit(nal, len, bit);
-		readUe(nal, len, bit);
-		readUe(nal, len, bit);
-		const int n = readUe(nal, len, bit);
-		for (int i = 0; i < n; i++) {
-			readUe(nal, len, bit);
-		}
-	}
-	readUe(nal, len, bit);
-	readBit(nal, len, bit);
-	const int w = (readUe(nal, len, bit) + 1) * 16;
-	const int h = (readUe(nal, len, bit) + 1) * 16;
-	if (w < 16 || h < 16 || w > 1920 || h > 1088) {
+	int w = 0;
+	int h = 0;
+	if (!h264SpsDimensions(nal, len, w, h)) {
 		return false;
 	}
 	inW = w;
@@ -397,7 +334,8 @@ bool VoiceVideoRx::start() {
 	}
 	std::memset(inBuf, 0, kNalMax);
 	std::memset(outBuf, 0, kRxW * kRxH * 2);
-	const Result r = mvdstdInit(MVDMODE_VIDEOPROCESSING, MVD_INPUT_H264, MVD_OUTPUT_RGB565, 0x800000, nullptr);
+	const Result r =
+	    mvdstdInit(MVDMODE_VIDEOPROCESSING, MVD_INPUT_H264, MVD_OUTPUT_RGB565, MVD_DEFAULT_WORKBUF_SIZE, nullptr);
 	if (r != 0) {
 		Logger::log("[Voice] mvd init %08lx", (unsigned long)r);
 		stop();
@@ -435,14 +373,18 @@ void VoiceVideoRx::feedNal(const uint8_t *nal, int len) {
 		return;
 	}
 	const int t = nal[0] & 0x1f;
+	if (t == 6 || t == 9 || t == 12) {
+		return;
+	}
 	if (t == 7) {
 		parseSps(nal, len);
 	}
 	inBuf[0] = 0;
 	inBuf[1] = 0;
-	inBuf[2] = 1;
-	std::memcpy(inBuf + 3, nal, size_t(len));
-	const int n = len + 3;
+	inBuf[2] = 0;
+	inBuf[3] = 1;
+	std::memcpy(inBuf + 4, nal, size_t(len));
+	const int n = len + 4;
 	GSPGPU_FlushDataCache(inBuf, n);
 	Logger::vfpSanitize();
 	MVDSTD_ProcessNALUnitOut tmp;

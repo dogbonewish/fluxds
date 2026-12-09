@@ -25,6 +25,8 @@ constexpr uint64_t kRemoteVideoStaleMs = 1500;
 
 bool acceptRemoteVideoSsrc(RemoteVideoTrack &track, uint32_t ssrc, uint64_t nowMs, bool &switched);
 
+bool h264SpsDimensions(const uint8_t *nal, int len, int &width, int &height);
+
 } // namespace Fluxer
 
 #endif

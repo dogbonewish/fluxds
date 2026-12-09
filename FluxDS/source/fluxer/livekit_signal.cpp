@@ -379,8 +379,16 @@ void LiveKitSignal::handleRtp(IceLink &link, const uint8_t *data, size_t len) {
 	if (hdr < 12 || pkt.size() <= size_t(hdr)) {
 		return;
 	}
+	size_t end = pkt.size();
+	if ((pkt[0] & 0x20) != 0) {
+		const size_t pad = pkt[end - 1];
+		if (pad == 0 || pad > end - size_t(hdr)) {
+			return;
+		}
+		end -= pad;
+	}
 	const uint8_t *pay = pkt.data() + hdr;
-	size_t payLen = pkt.size() - size_t(hdr);
+	size_t payLen = end - size_t(hdr);
 	const uint32_t ssrc = (uint32_t(pkt[8]) << 24) | (uint32_t(pkt[9]) << 16) | (uint32_t(pkt[10]) << 8) | pkt[11];
 	const bool marker = (pkt[1] & 0x80) != 0;
 	if (pt == h264Pt || pt == 102) {

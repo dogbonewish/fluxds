@@ -153,6 +153,102 @@ void depacketizeH264(const uint8_t *pay, int len, bool marker, std::vector<uint8
 	}
 }
 
+static int readBit(const uint8_t *p, int len, int &bit) {
+	if (bit / 8 >= len) {
+		return 0;
+	}
+	const int v = (p[bit / 8] >> (7 - (bit & 7))) & 1;
+	bit++;
+	return v;
+}
+
+static int readUe(const uint8_t *p, int len, int &bit) {
+	int z = 0;
+	while (readBit(p, len, bit) == 0) {
+		z++;
+		if (z > 31) {
+			return 0;
+		}
+	}
+	int v = 0;
+	for (int i = 0; i < z; i++) {
+		v = (v << 1) | readBit(p, len, bit);
+	}
+	return ((1 << z) - 1) + v;
+}
+
+bool h264SpsDimensions(const uint8_t *nal, int len, int &width, int &height) {
+	if (!nal || len < 5 || (nal[0] & 0x1f) != 7) {
+		return false;
+	}
+	int bit = 32;
+	const int profile = nal[1];
+	readUe(nal, len, bit);
+	int chroma = 1;
+	if (profile == 100 || profile == 110 || profile == 122 || profile == 244 || profile == 44 || profile == 83 ||
+	    profile == 86 || profile == 118 || profile == 128 || profile == 138) {
+		chroma = readUe(nal, len, bit);
+		if (chroma == 3) {
+			readBit(nal, len, bit);
+		}
+		readUe(nal, len, bit);
+		readUe(nal, len, bit);
+		readBit(nal, len, bit);
+		if (readBit(nal, len, bit)) {
+			return false;
+		}
+	}
+	readUe(nal, len, bit);
+	const int poc = readUe(nal, len, bit);
+	if (poc == 0) {
+		readUe(nal, len, bit);
+	} else if (poc == 1) {
+		readBit(nal, len, bit);
+		readUe(nal, len, bit);
+		readUe(nal, len, bit);
+		const int n = readUe(nal, len, bit);
+		for (int i = 0; i < n; i++) {
+			readUe(nal, len, bit);
+		}
+	}
+	readUe(nal, len, bit);
+	readBit(nal, len, bit);
+	const int picW = readUe(nal, len, bit) + 1;
+	const int picH = readUe(nal, len, bit) + 1;
+	const int frameMbsOnly = readBit(nal, len, bit);
+	if (!frameMbsOnly) {
+		readBit(nal, len, bit);
+	}
+	readBit(nal, len, bit);
+	int cropL = 0;
+	int cropR = 0;
+	int cropT = 0;
+	int cropB = 0;
+	if (readBit(nal, len, bit)) {
+		cropL = readUe(nal, len, bit);
+		cropR = readUe(nal, len, bit);
+		cropT = readUe(nal, len, bit);
+		cropB = readUe(nal, len, bit);
+	}
+	int subW = 1;
+	int subH = 1;
+	if (chroma == 1) {
+		subW = 2;
+		subH = 2;
+	} else if (chroma == 2) {
+		subW = 2;
+		subH = 1;
+	}
+	const int unitX = subW;
+	const int unitY = subH * (2 - frameMbsOnly);
+	width = picW * 16 - (cropL + cropR) * unitX;
+	height = picH * 16 * (2 - frameMbsOnly) - (cropT + cropB) * unitY;
+	if (width < 16 || height < 16 || width > 1920 || height > 1088) {
+		return false;
+	}
+	return true;
+}
+
 bool acceptRemoteVideoSsrc(RemoteVideoTrack &track, uint32_t ssrc, uint64_t nowMs, bool &switched) {
 	switched = false;
 	if (ssrc == 0) {
