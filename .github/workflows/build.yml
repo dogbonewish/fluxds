@@ -87,15 +87,17 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+
       - uses: actions/download-artifact@v4
         with:
           name: FluxDS
           path: dist
 
-      - uses: actions/checkout@v4
-
       - uses: softprops/action-gh-release@v2
         with:
-          name: FluxDS ${{ replace(github.ref_name, 'v', '') }}
-          body_path: .github/RELEASE_NOTES.md
+          name: FluxDS 0.5.0
+          body_path: repo/.github/RELEASE_NOTES.md
           files: dist/*
