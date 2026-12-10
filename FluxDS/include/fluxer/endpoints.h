@@ -18,6 +18,8 @@ class EndpointConfig {
 	std::string gateway() const;
 	std::string media(const std::string &path) const;
 	std::string staticCdn(const std::string &path) const;
+	std::string webapp(const std::string &path) const;
+	std::string webOrigin() const;
 
 	static const char *discoveryUrl();
 
@@ -26,6 +28,7 @@ class EndpointConfig {
 	std::string gatewayBase;
 	std::string mediaBase;
 	std::string staticBase;
+	std::string webappBase;
 
 	static std::string join(const std::string &base, const std::string &path);
 };

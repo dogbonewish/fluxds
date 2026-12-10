@@ -5,6 +5,7 @@
 #include "fluxer/fluxer_client.h"
 #include "log.h"
 #include "ui/about_screen.h"
+#include "ui/brand.h"
 #include "ui/disclaimer_screen.h"
 #include "ui/dm_screen.h"
 #include "ui/emoji_manager.h"
@@ -16,6 +17,7 @@
 #include "ui/settings_screen.h"
 #include "ui/text_measure_cache.h"
 #include "ui/theme_manager_screen.h"
+#include "ui/voice_screen.h"
 #include "utils/message_utils.h"
 #include "utils/utf8_utils.h"
 #include <cmath>
@@ -80,6 +82,7 @@ void ScreenManager::shutdown() {
 		layoutTextBuf = nullptr;
 	}
 
+	Brand::releaseMic();
 	Logger::log("[UI] Screen manager shutdown");
 }
 
@@ -169,6 +172,27 @@ void ScreenManager::setScreen(ScreenType type) {
 	case ScreenType::THEME_MANAGER:
 		currentScreen = std::make_unique<ThemeManagerScreen>();
 		break;
+	case ScreenType::VOICE: {
+		auto &client = Fluxer::FluxerClient::getInstance();
+		std::string channelId = client.getSelectedChannelId();
+		std::string channelName = TR("voice.title");
+		std::string guildId;
+		for (const auto &g : client.getGuilds()) {
+			for (const auto &ch : g.channels) {
+				if (ch.id == channelId) {
+					channelName = ch.name;
+					guildId = g.id;
+					goto voiceFound;
+				}
+			}
+		}
+	voiceFound:
+		if (guildId.empty()) {
+			guildId = getSelectedGuildId();
+		}
+		currentScreen = std::make_unique<VoiceScreen>(channelId, channelName, guildId);
+		break;
+	}
 	}
 
 	if (currentScreen) {
@@ -201,6 +225,13 @@ void ScreenManager::update() {
 	ImageManager::getInstance().update();
 	EmojiManager::getInstance().update();
 	Fluxer::AvatarCache::getInstance().update();
+	if ((currentType == ScreenType::LOGIN || currentType == ScreenType::ADD_ACCOUNT ||
+	     currentType == ScreenType::GUILD_LIST || currentType == ScreenType::ABOUT) &&
+	    !Fluxer::FluxerClient::getInstance().voiceTransportActive()) {
+		Brand::tick();
+	} else {
+		Brand::releaseMic();
+	}
 
 	hamburgerMenu.update();
 

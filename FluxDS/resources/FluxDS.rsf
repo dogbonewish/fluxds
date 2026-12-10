@@ -24,9 +24,9 @@ AccessControlInfo:
   # Exheader Format Version
   DescVersion                   : 2
 
-  # Minimum Required Kernel Version (below is for 4.5.0)
+  # MVD H.264 decode needs FIRM >= 8.0 (kernel 2.44)
   ReleaseKernelMajor            : "02"
-  ReleaseKernelMinor            : "33"
+  ReleaseKernelMinor            : "50"
 
   # ExtData
   UseExtSaveData                : false # enables ExtData
@@ -165,6 +165,7 @@ AccessControlInfo:
    - ir:u
    - ir:USER
    - mic:u
+   - mvd:STD
    - ndm:u
    - news:u
    - nwm::UDS
@@ -205,6 +206,7 @@ SystemControlInfo:
     ir: 0x0004013000003302
     mcu: 0x0004013000001f02
     mic: 0x0004013000002002
+    mvd: 0x0004013020004102
     ndm: 0x0004013000002b02
     news: 0x0004013000003502
     nfc: 0x0004013000004002

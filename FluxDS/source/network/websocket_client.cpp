@@ -1,8 +1,10 @@
 #include "network/websocket_client.h"
 #include "config.h"
+#include "fluxer/endpoints.h"
 #include "log.h"
 #include "utils/base64_utils.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -69,12 +71,15 @@ bool WebSocketClient::parseUrl(const std::string &url) {
 		host = host.substr(0, portPos);
 	}
 
-	Logger::log("[WS] Parsed URL: host=%s, port=%d, path=%s, tls=%d", host.c_str(), port, path.c_str(), useTLS);
+	const size_t query = path.find('?');
+	Logger::log("[WS] Parsed URL: host=%s, port=%d, path=%s, tls=%d", host.c_str(), port,
+	            (query == std::string::npos ? path : path.substr(0, query)).c_str(), useTLS);
 
 	return true;
 }
 
 void WebSocketClient::cleanupTLS() {
+	Logger::vfpSanitize();
 	if (sslContext) {
 		mbedtls_ssl_free((mbedtls_ssl_context *)sslContext);
 		delete (mbedtls_ssl_context *)sslContext;
@@ -105,6 +110,7 @@ void WebSocketClient::cleanupTLS() {
 		delete (mbedtls_x509_crt *)caCert;
 		caCert = nullptr;
 	}
+	Logger::vfpSanitize();
 }
 
 int WebSocketClient::rawSend(const void *data, size_t len) {
@@ -123,12 +129,31 @@ int WebSocketClient::rawRecv(void *data, size_t len) {
 	if (state == WebSocketState::CLOSING || state == WebSocketState::CLOSED) {
 		return 0;
 	}
-	if (useTLS && sslContext && serverFd) {
-		return mbedtls_ssl_read((mbedtls_ssl_context *)sslContext, (unsigned char *)data, len);
-	} else if (sockfd >= 0) {
-		return ::recv(sockfd, data, len, 0);
+	uint8_t *out = static_cast<uint8_t *>(data);
+	size_t got = 0;
+	if (!receiveBuffer.empty() && len > 0) {
+		got = std::min(len, receiveBuffer.size());
+		std::memcpy(out, receiveBuffer.data(), got);
+		receiveBuffer.erase(receiveBuffer.begin(), receiveBuffer.begin() + static_cast<std::ptrdiff_t>(got));
+		if (got == len) {
+			return static_cast<int>(got);
+		}
+		out += got;
+		len -= got;
 	}
-	return 0;
+	int n = 0;
+	if (useTLS && sslContext && serverFd) {
+		n = mbedtls_ssl_read((mbedtls_ssl_context *)sslContext, out, len);
+	} else if (sockfd >= 0) {
+		n = ::recv(sockfd, out, len, 0);
+	}
+	if (n > 0) {
+		return n + static_cast<int>(got);
+	}
+	if (got > 0) {
+		return static_cast<int>(got);
+	}
+	return n;
 }
 
 std::string WebSocketClient::generateWebSocketKey() {
@@ -140,7 +165,9 @@ std::string WebSocketClient::generateWebSocketKey() {
 }
 
 bool WebSocketClient::performHandshake() {
+	Logger::vfpSanitize();
 	std::string key = generateWebSocketKey();
+	const std::string origin = Fluxer::EndpointConfig::getInstance().webOrigin();
 
 	std::string request = "GET " + path +
 	                      " HTTP/1.1\r\n"
@@ -153,7 +180,8 @@ bool WebSocketClient::performHandshake() {
 	                      key +
 	                      "\r\n"
 	                      "Sec-WebSocket-Version: 13\r\n"
-	                      "Origin: https://web.fluxer.app\r\n"
+	                      "Origin: " +
+	                      origin + "\r\n"
 	                      "User-Agent: " +
 	                      std::string(APP_USER_AGENT) +
 	                      "\r\n"
@@ -166,31 +194,56 @@ bool WebSocketClient::performHandshake() {
 		return false;
 	}
 
-	char response[4096];
-	int received = rawRecv(response, sizeof(response) - 1);
-	if (received <= 0) {
-		Logger::log("[WS] Failed to receive handshake response: %d", received);
+	receiveBuffer.clear();
+	std::string acc;
+	while (acc.find("\r\n\r\n") == std::string::npos) {
+		char tmp[1024];
+		int n = 0;
+		if (useTLS && sslContext && serverFd) {
+			n = mbedtls_ssl_read((mbedtls_ssl_context *)sslContext, reinterpret_cast<unsigned char *>(tmp),
+			                     sizeof(tmp));
+		} else if (sockfd >= 0) {
+			n = ::recv(sockfd, tmp, sizeof(tmp), 0);
+		}
+		if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_TIMEOUT) {
+			continue;
+		}
+		if (n <= 0) {
+			Logger::log("[WS] Failed to receive handshake response: %d", n);
+			return false;
+		}
+		acc.append(tmp, size_t(n));
+		if (acc.size() > 8192) {
+			Logger::log("[WS] Handshake too large");
+			return false;
+		}
+	}
+
+	const size_t hdrEnd = acc.find("\r\n\r\n");
+	if (acc.compare(0, 12, "HTTP/1.1 101") != 0 && acc.compare(0, 12, "HTTP/1.0 101") != 0) {
+		const size_t line = acc.find("\r\n");
+		Logger::log("[WS] Handshake failed: %s", acc.substr(0, line == std::string::npos ? 80 : line).c_str());
 		return false;
 	}
-	response[received] = '\0';
 
-	if (strstr(response, "101") == nullptr) {
-		Logger::log("[WS] Handshake failed: %s", response);
-		return false;
+	if (acc.size() > hdrEnd + 4) {
+		receiveBuffer.assign(acc.begin() + static_cast<std::ptrdiff_t>(hdrEnd + 4), acc.end());
 	}
-
-	Logger::log("[WS] Handshake successful (len: %d)", received);
-
+	Logger::log("[WS] Handshake successful (len: %u leftover: %u)", (unsigned)acc.size(),
+	            (unsigned)receiveBuffer.size());
 	return true;
 }
 
 bool WebSocketClient::connect(const std::string &url) {
+	Logger::vfpSanitize();
 	if (state == WebSocketState::CONNECTED || state == WebSocketState::CONNECTING) {
 		Logger::log("WS connect called but already connected/connecting");
 		return false;
 	}
 
-	Logger::log("WS connect %s", url.c_str());
+	receiveBuffer.clear();
+	const size_t query = url.find('?');
+	Logger::log("WS connect %s", (query == std::string::npos ? url : url.substr(0, query)).c_str());
 	if (!parseUrl(url)) {
 		Logger::log("WS parseUrl failed");
 		return false;
@@ -223,9 +276,10 @@ bool WebSocketClient::connect(const std::string &url) {
 	}
 
 	char portStr[16];
-	snprintf(portStr, sizeof(portStr), "%d", port);
+	Logger::format(portStr, sizeof(portStr), "%d", port);
 
 	Logger::log("[WS] Connecting to %s:%s...", host.c_str(), portStr);
+	Logger::vfpSanitize();
 	ret = mbedtls_net_connect((mbedtls_net_context *)serverFd, host.c_str(), portStr, MBEDTLS_NET_PROTO_TCP);
 
 	if (ret != 0) {
@@ -279,6 +333,7 @@ bool WebSocketClient::connect(const std::string &url) {
 	mbedtls_ssl_set_bio((mbedtls_ssl_context *)sslContext, serverFd, mbedtls_net_send, mbedtls_net_recv, nullptr);
 
 	Logger::log("[WS] Performing TLS handshake...");
+	Logger::vfpSanitize();
 	while ((ret = mbedtls_ssl_handshake((mbedtls_ssl_context *)sslContext)) != 0) {
 		if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
 			Logger::log("[WS] TLS handshake failed: %d", ret);
@@ -326,6 +381,7 @@ void WebSocketClient::abort() {
 }
 
 void WebSocketClient::disconnect(int code, const std::string &reason) {
+	receiveBuffer.clear();
 	if (state == WebSocketState::DISCONNECTED || state == WebSocketState::CLOSED) {
 		cleanupTLS();
 		return;
@@ -459,7 +515,7 @@ bool WebSocketClient::receiveFrame(std::string &message) {
 		if (received < -1) {
 			if (onError) {
 				char errMsg[64];
-				snprintf(errMsg, sizeof(errMsg), "Recv error: %d", received);
+				Logger::format(errMsg, sizeof(errMsg), "Recv error: %d", received);
 				onError(errMsg);
 			}
 			disconnect();
@@ -554,9 +610,12 @@ void WebSocketClient::poll() {
 		return;
 	}
 
-	std::string message;
-	if (receiveFrame(message) && !message.empty()) {
-		if (onMessage) {
+	for (int i = 0; i < 8; i++) {
+		std::string message;
+		if (!receiveFrame(message)) {
+			break;
+		}
+		if (!message.empty() && onMessage) {
 			onMessage(message);
 		}
 	}

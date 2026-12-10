@@ -6,7 +6,9 @@ ifeq ($(MAKECMDGOALS),test)
 .PHONY: test
 test:
 	@clang++ -std=c++17 -Iinclude -Ilibrary tests/fluxer_protocol_test.cpp \
-		source/fluxer/endpoints.cpp source/fluxer/protocol.cpp -o /tmp/fluxds_protocol_test
+		source/fluxer/endpoints.cpp source/fluxer/protocol.cpp \
+		source/fluxer/webrtc_sdp.cpp source/fluxer/webrtc_ice.cpp \
+		source/fluxer/webrtc_srtp.cpp source/fluxer/webrtc_h264.cpp -o /tmp/fluxds_protocol_test
 	@/tmp/fluxds_protocol_test
 else
 
@@ -14,7 +16,8 @@ ifeq ($(strip $(DEVKITARM)),)
 $(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>devkitARM")
 endif
 
-TOPDIR ?= $(CURDIR)
+FLUXDS_ROOT := $(abspath $(dir $(firstword $(MAKEFILE_LIST))))
+TOPDIR ?= $(FLUXDS_ROOT)
 include $(DEVKITARM)/3ds_rules
 
 #---------------------------------------------------------------------------------
@@ -68,14 +71,10 @@ CFLAGS	:=	-g -Wall -O3 -mword-relocations \
 			-ffunction-sections \
 			$(ARCH)
 
-CFLAGS	+=	$(INCLUDE) -D__3DS__
-
-CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++17 -Wno-psabi
-
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS	:= -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz -lcitro2d -lcitro3d -lctru -lm
+LIBS	:= -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lopus -lzstd -lz -lcitro2d -lcitro3d -lctru -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
@@ -83,11 +82,18 @@ LIBS	:= -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz -lcitro2d -lcitro3d -lctru 
 #---------------------------------------------------------------------------------
 CTRULIB	?=	$(DEVKITPRO)/libctru
 PORTLIBS	?=	$(DEVKITPRO)/portlibs/3ds
-LIBDIRS	:= $(CTRULIB) $(PORTLIBS)
+SRTPLIBS	:=	$(FLUXDS_ROOT)/portlibs-srtp
+LIBDIRS	:= $(SRTPLIBS) $(CTRULIB) $(PORTLIBS)
 
-export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(TOPDIR)/$(dir)) \
+export INCLUDE	:=	-I$(SRTPLIBS)/include \
+			$(foreach dir,$(INCLUDES),-I$(TOPDIR)/$(dir)) \
 			$(foreach dir,$(LIBDIRS),-I$(dir)/include) \
 			-I$(TOPDIR)/$(BUILD)
+
+# 3dsvars puts stock portlibs on CPPFLAGS first; srtp mbedtls must win
+CPPFLAGS := -I$(SRTPLIBS)/include $(CPPFLAGS)
+CFLAGS	+=	$(INCLUDE) -D__3DS__
+CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++17 -Wno-psabi
 
 #---------------------------------------------------------------------------------
 # no real need to edit anything past this point unless you need to add additional
@@ -180,11 +186,14 @@ endif
 .PHONY: all clean cia bootstrap
 
 #---------------------------------------------------------------------------------
-all: bootstrap $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
+all: $(SRTPLIBS)/lib/libmbedtls.a bootstrap $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
-cia : bootstrap $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
+cia : $(SRTPLIBS)/lib/libmbedtls.a bootstrap $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile $@
+
+$(SRTPLIBS)/lib/libmbedtls.a: $(FLUXDS_ROOT)/tools/build-portlibs-srtp.sh
+	@bash $(FLUXDS_ROOT)/tools/build-portlibs-srtp.sh $(SRTPLIBS)
 
 bootstrap :
 	@mkdir -p $(BUILD)

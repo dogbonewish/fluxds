@@ -8,6 +8,7 @@
 banner.bnr
 icon.icn
 build/
+portlibs-srtp/
 
 # Leftover TriCord Discord screenshots
 screenshots/
@@ -18,6 +19,8 @@ crash_dump*
 token.txt
 .env
 .env.*
+*.log
+errdisp.txt
 
 # Editor / OS
 .vscode/

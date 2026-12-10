@@ -136,8 +136,10 @@ bool FluxerClient::connect(const std::string &token) {
 	isConnecting = true;
 	setState(ConnectionState::CONNECTING, "Starting network thread...");
 
-	if (networkThread.joinable()) {
-		networkThread.join();
+	if (networkThread) {
+		threadJoin(static_cast<Thread>(networkThread), UINT64_MAX);
+		threadFree(static_cast<Thread>(networkThread));
+		networkThread = nullptr;
 	}
 
 	{
@@ -145,8 +147,19 @@ bool FluxerClient::connect(const std::string &token) {
 		sendQueue.clear();
 	}
 
-	networkThread = std::thread(&FluxerClient::runNetworkThread, this, token);
+	networkThread = threadCreate(networkEntry, this, 256 * 1024, 0x3F, 0, false);
+	if (!networkThread) {
+		Logger::log("[Network] thread create failed");
+		isConnecting = false;
+		setState(ConnectionState::DISCONNECTED_ERROR, "Network thread failed");
+		return false;
+	}
 	return true;
+}
+
+void FluxerClient::networkEntry(void *self) {
+	auto *client = static_cast<FluxerClient *>(self);
+	client->runNetworkThread(client->token);
 }
 
 void FluxerClient::logout() {
@@ -161,13 +174,21 @@ void FluxerClient::logout() {
 	token.clear();
 	selectedGuildId.clear();
 	selectedChannelId.clear();
+	voiceStates.clear();
+	voiceConnectionId.clear();
+	voiceChannelId.clear();
+	voiceGuildId.clear();
+	voiceEndpoint.clear();
+	voiceToken.clear();
+	voiceJoinAt = 0;
+	voiceJoinRetry = false;
 	setState(ConnectionState::DISCONNECTED, "Logged out");
 }
 
 void FluxerClient::disconnect() {
 	{
 		std::lock_guard<std::recursive_mutex> lock(clientMutex);
-		if (state == ConnectionState::DISCONNECTED && !networkThread.joinable()) {
+		if (state == ConnectionState::DISCONNECTED && !networkThread) {
 			return;
 		}
 
@@ -177,16 +198,20 @@ void FluxerClient::disconnect() {
 		}
 
 		ws.abort();
+		voiceRtc.abort();
 	}
 
 	// join without clientMutex; network thread may take it in callbacks.
-	if (networkThread.joinable()) {
-		networkThread.join();
+	if (networkThread) {
+		threadJoin(static_cast<Thread>(networkThread), UINT64_MAX);
+		threadFree(static_cast<Thread>(networkThread));
+		networkThread = nullptr;
 	}
 
 	{
 		std::lock_guard<std::recursive_mutex> lock(clientMutex);
 		ws.disconnect();
+		voiceRtc.closeNow();
 		isConnecting = false;
 
 		{
@@ -212,6 +237,8 @@ void FluxerClient::runNetworkThread(const std::string &token) {
 	Logger::log("[Network] Thread started");
 
 	while (state != ConnectionState::DISCONNECTED) {
+		voiceRtc.poll();
+
 		ws.setOnMessage([this](std::string &msg) { handleMessage(msg); });
 
 		ws.setOnError([this](const std::string &err) {
@@ -250,6 +277,7 @@ void FluxerClient::runNetworkThread(const std::string &token) {
 
 		while (ws.isConnected() && state != ConnectionState::DISCONNECTED) {
 			ws.poll();
+			voiceRtc.poll();
 
 			std::string msgToSend;
 			bool hasMsg = false;
@@ -263,8 +291,11 @@ void FluxerClient::runNetworkThread(const std::string &token) {
 			}
 
 			if (hasMsg) {
-				ws.send(msgToSend);
+				if (!ws.send(msgToSend)) {
+					Logger::log("[Gateway] send failed (%u)", (unsigned)msgToSend.size());
+				}
 			}
+			maybeRetryVoiceJoin();
 
 			if (heartbeatInterval > 0) {
 
@@ -304,6 +335,7 @@ void FluxerClient::runNetworkThread(const std::string &token) {
 		}
 	}
 
+	voiceRtc.closeNow();
 	Logger::log("[Network] Thread stopped");
 }
 
@@ -487,8 +519,11 @@ void FluxerClient::processMessage(std::string &message) {
 
 	case 12: // Gateway error
 		if (doc.HasMember("d") && doc["d"].IsObject()) {
-			Logger::log("[Gateway] Error %s: %s", Utils::Json::getString(doc["d"], "code").c_str(),
-			            Utils::Json::getString(doc["d"], "message").c_str());
+			const std::string code = Utils::Json::getString(doc["d"], "code");
+			const std::string message = Utils::Json::getString(doc["d"], "message");
+			Logger::log("[Gateway] Error %s: %s", code.c_str(), message.c_str());
+			std::lock_guard<std::recursive_mutex> lock(clientMutex);
+			voiceDebug = code.empty() ? message : code;
 		}
 		break;
 
@@ -527,6 +562,13 @@ void FluxerClient::handleDispatch(const rapidjson::Document &doc) {
 	if (t != "READY" && t != "GUILD_CREATE" && t != "PRESENCE_UPDATE") {
 		Logger::log("[Gateway] Dispatch: %s", t.c_str());
 	}
+	if ((t == "VOICE_STATE_UPDATE" || t == "VOICE_SERVER_UPDATE") ||
+	    (t.find("VOICE") != std::string::npos)) {
+		std::lock_guard<std::recursive_mutex> lock(clientMutex);
+		if (!voiceChannelId.empty() && voiceToken.empty()) {
+			voiceDebug = t;
+		}
+	}
 
 	if (t == "RESUMED") {
 		handleResumed();
@@ -540,7 +582,7 @@ void FluxerClient::handleDispatch(const rapidjson::Document &doc) {
 
 	if (t == "READY") {
 		handleReady(d);
-	} else if (t == "GUILD_CREATE") {
+	} else if (t == "GUILD_CREATE" || t == "GUILD_SYNC") {
 		handleGuildCreate(d);
 	} else if (t == "GUILD_UPDATE") {
 		std::lock_guard<std::recursive_mutex> lock(clientMutex);
@@ -590,6 +632,12 @@ void FluxerClient::handleDispatch(const rapidjson::Document &doc) {
 		handleUserSettingsUpdate(d);
 	} else if (t == "SESSIONS_REPLACE") {
 		handleSessionsReplace(d);
+	} else if (t == "VOICE_STATE_UPDATE") {
+		handleVoiceStateUpdate(d);
+	} else if (t == "VOICE_SERVER_UPDATE") {
+		handleVoiceServerUpdate(d);
+	} else if (t == "PASSIVE_UPDATES") {
+		handlePassiveUpdates(d);
 	} else if (t == "THREAD_CREATE" || t == "THREAD_UPDATE") {
 		handleChannelCreateUpdate(d);
 	} else if (t == "THREAD_LIST_SYNC") {
@@ -611,7 +659,16 @@ void FluxerClient::handleReady(const rapidjson::Value &d) {
 	{
 		std::lock_guard<std::recursive_mutex> lock(clientMutex);
 		channelToGuildCache.clear();
+		voiceStates.clear();
+		voiceConnectionId.clear();
+		voiceChannelId.clear();
+		voiceGuildId.clear();
+		voiceEndpoint.clear();
+		voiceToken.clear();
+		voiceJoinAt = 0;
+		voiceJoinRetry = false;
 	}
+	voiceRtc.requestDisconnect();
 
 	newSessionId = Utils::Json::getString(d, "session_id");
 	if (!newSessionId.empty()) {
@@ -754,7 +811,7 @@ void FluxerClient::handleReady(const rapidjson::Value &d) {
 }
 
 void FluxerClient::handleGuildCreate(const rapidjson::Value &d) {
-	if (Utils::Json::getBool(d, "unavailable") || !d.HasMember("channels") || !d["channels"].IsArray()) {
+	if (Utils::Json::getBool(d, "unavailable")) {
 		return;
 	}
 	std::lock_guard<std::recursive_mutex> lock(clientMutex);
@@ -777,7 +834,9 @@ void FluxerClient::handleGuildCreate(const rapidjson::Value &d) {
 			if (!guild.myRoles.empty()) {
 				g.myRoles = std::move(guild.myRoles);
 			}
-			g.channels = std::move(guild.channels);
+			if (!guild.channels.empty()) {
+				g.channels = std::move(guild.channels);
+			}
 			Logger::log("Updated existing guild %s (merged)", g.name.c_str());
 			found = true;
 			break;
@@ -1349,9 +1408,9 @@ Message FluxerClient::parseSingleMessage(const rapidjson::Value &d) {
 void FluxerClient::sendHeartbeat() {
 	char buffer[128];
 	if (lastSequence != 0) {
-		snprintf(buffer, sizeof(buffer), "{\"op\": 1, \"d\": %llu}", (unsigned long long)lastSequence);
+		Logger::format(buffer, sizeof(buffer), "{\"op\": 1, \"d\": %llu}", (unsigned long long)lastSequence);
 	} else {
-		snprintf(buffer, sizeof(buffer), "{\"op\": 1, \"d\": null}");
+		Logger::format(buffer, sizeof(buffer), "{\"op\": 1, \"d\": null}");
 	}
 	queueSend(buffer);
 	Logger::log("[Gateway] Sent Heartbeat");
@@ -2312,6 +2371,295 @@ void FluxerClient::sendLazyRequest(const std::string &guildId, const std::string
 	Logger::log("[Gateway] Sent Lazy Request (Op 14) for Guild %s Channel %s", guildId.c_str(), channelId.c_str());
 }
 
+void FluxerClient::syncGuild(const std::string &guildId) {
+	if (guildId.empty() || guildId == "DM") {
+		return;
+	}
+	queueSend(buildGuildSyncPayload(guildId));
+	{
+		std::lock_guard<std::recursive_mutex> lock(clientMutex);
+		voiceDebug = "sync sent";
+	}
+	Logger::log("[Gateway] guild sync %s", guildId.c_str());
+}
+
+VoiceState FluxerClient::parseVoiceState(const rapidjson::Value &d) const {
+	VoiceState vs;
+	vs.guild_id = Utils::Json::getString(d, "guild_id");
+	vs.channel_id = Utils::Json::getString(d, "channel_id");
+	vs.user_id = Utils::Json::getString(d, "user_id");
+	vs.connection_id = Utils::Json::getString(d, "connection_id");
+	vs.session_id = Utils::Json::getString(d, "session_id");
+	vs.mute = Utils::Json::getBool(d, "mute");
+	vs.deaf = Utils::Json::getBool(d, "deaf");
+	vs.self_mute = Utils::Json::getBool(d, "self_mute");
+	vs.self_deaf = Utils::Json::getBool(d, "self_deaf");
+	vs.self_video = Utils::Json::getBool(d, "self_video");
+	vs.self_stream = Utils::Json::getBool(d, "self_stream");
+	if (d.HasMember("member") && d["member"].IsObject()) {
+		const rapidjson::Value &member = d["member"];
+		vs.display_name = Utils::Json::getString(member, "nick");
+		if (vs.display_name.empty() && member.HasMember("user") && member["user"].IsObject()) {
+			const rapidjson::Value &user = member["user"];
+			vs.display_name = Utils::Json::getString(user, "global_name");
+			if (vs.display_name.empty()) {
+				vs.display_name = Utils::Json::getString(user, "username");
+			}
+		}
+	}
+	if (vs.display_name.empty()) {
+		vs.display_name = vs.user_id;
+	}
+	return vs;
+}
+
+void FluxerClient::upsertVoiceState(const rapidjson::Value &d, const std::string &fallbackGuildId) {
+	VoiceState vs = parseVoiceState(d);
+	if (vs.guild_id.empty()) {
+		vs.guild_id = fallbackGuildId;
+	}
+	auto same = [&](const VoiceState &other) {
+		if (!vs.connection_id.empty() && !other.connection_id.empty()) {
+			return other.connection_id == vs.connection_id;
+		}
+		return other.user_id == vs.user_id && other.guild_id == vs.guild_id;
+	};
+	voiceStates.erase(std::remove_if(voiceStates.begin(), voiceStates.end(), same), voiceStates.end());
+	if (!vs.channel_id.empty()) {
+		voiceStates.push_back(std::move(vs));
+	}
+}
+
+void FluxerClient::replaceGuildVoiceStates(const std::string &guildId, const rapidjson::Value &guildObj) {
+	if (guildId.empty() || !guildObj.HasMember("voice_states") || !guildObj["voice_states"].IsArray()) {
+		return;
+	}
+	std::lock_guard<std::recursive_mutex> lock(clientMutex);
+	voiceStates.erase(std::remove_if(voiceStates.begin(), voiceStates.end(),
+	                                 [&](const VoiceState &vs) { return vs.guild_id == guildId; }),
+	                  voiceStates.end());
+	int n = 0;
+	for (const auto &item : guildObj["voice_states"].GetArray()) {
+		if (item.IsObject()) {
+			upsertVoiceState(item, guildId);
+			n++;
+		}
+	}
+	char buf[160];
+	Logger::format(buf, sizeof(buf), "sync %d states, have %d", n, (int)voiceStates.size());
+	voiceDebug = buf;
+	Logger::log("[Voice] %s", buf);
+}
+
+void FluxerClient::handleVoiceStateUpdate(const rapidjson::Value &d) {
+	bool left = false;
+	{
+		std::lock_guard<std::recursive_mutex> lock(clientMutex);
+		upsertVoiceState(d);
+		const std::string userId = Utils::Json::getString(d, "user_id");
+		const std::string connectionId = Utils::Json::getString(d, "connection_id");
+		if (userId == currentUser.id) {
+			voiceChannelId = Utils::Json::getString(d, "channel_id");
+			const std::string guildId = Utils::Json::getString(d, "guild_id");
+			if (!guildId.empty()) {
+				voiceGuildId = guildId;
+			}
+			if (!connectionId.empty()) {
+				voiceConnectionId = connectionId;
+			}
+			if (voiceChannelId.empty()) {
+				voiceEndpoint.clear();
+				voiceToken.clear();
+				voiceConnectionId.clear();
+				voiceJoinAt = 0;
+				left = true;
+			} else {
+				voiceDebug = "self " + (voiceConnectionId.empty() ? std::string("?") : voiceConnectionId);
+			}
+		}
+	}
+	if (left) {
+		voiceRtc.requestDisconnect();
+	}
+}
+
+void FluxerClient::handlePassiveUpdates(const rapidjson::Value &d) {
+	if (!d.HasMember("voice_states") || !d["voice_states"].IsArray()) {
+		return;
+	}
+	const std::string guildId = Utils::Json::getString(d, "guild_id");
+	std::lock_guard<std::recursive_mutex> lock(clientMutex);
+	for (const auto &item : d["voice_states"].GetArray()) {
+		if (item.IsObject()) {
+			upsertVoiceState(item, guildId);
+		}
+	}
+}
+
+void FluxerClient::handleVoiceServerUpdate(const rapidjson::Value &d) {
+	std::string endpoint;
+	std::string token;
+	{
+		std::lock_guard<std::recursive_mutex> lock(clientMutex);
+		voiceToken = Utils::Json::getString(d, "token");
+		voiceEndpoint = Utils::Json::getString(d, "endpoint");
+		token = voiceToken;
+		endpoint = voiceEndpoint;
+		const std::string connectionId = Utils::Json::getString(d, "connection_id");
+		if (!connectionId.empty()) {
+			voiceConnectionId = connectionId;
+		}
+		voiceJoinAt = 0;
+	}
+	{
+		std::lock_guard<std::recursive_mutex> lock(clientMutex);
+		voiceDebug = "server " + endpoint;
+	}
+	Logger::log("[Voice] server %s", endpoint.c_str());
+	voiceRtc.requestConnect(endpoint, token);
+}
+
+void FluxerClient::joinVoiceChannel(const std::string &guildId, const std::string &channelId) {
+	if (channelId.empty()) {
+		return;
+	}
+	voiceRtc.setCameraEnabled(false);
+	voiceRtc.requestDisconnect();
+	{
+		std::lock_guard<std::recursive_mutex> lock(clientMutex);
+		voiceConnectionId.clear();
+		voiceToken.clear();
+		voiceEndpoint.clear();
+		voiceGuildId = guildId;
+		voiceChannelId = channelId;
+		voiceJoinAt = osGetTime();
+		voiceJoinRetry = false;
+		voiceDebug = "join sent";
+	}
+	queueSend(buildVoiceStateUpdatePayload(guildId, channelId, "", false, false));
+	Logger::log("[Voice] join %s", channelId.c_str());
+}
+
+void FluxerClient::maybeRetryVoiceJoin() {
+	std::string guildId;
+	std::string channelId;
+	{
+		std::lock_guard<std::recursive_mutex> lock(clientMutex);
+		if (voiceChannelId.empty() || !voiceToken.empty() || voiceJoinRetry || voiceJoinAt == 0) {
+			return;
+		}
+		if (osGetTime() - voiceJoinAt < 3000) {
+			return;
+		}
+		voiceJoinRetry = true;
+		guildId = voiceGuildId;
+		channelId = voiceChannelId;
+		voiceDebug = "join retry";
+	}
+	queueSend(buildVoiceStateUpdatePayload(guildId, channelId, "", false, false));
+	Logger::log("[Voice] join retry %s", channelId.c_str());
+}
+
+void FluxerClient::leaveVoiceChannel() {
+	voiceRtc.setCameraEnabled(false);
+	std::string guildId;
+	std::string connectionId;
+	{
+		std::lock_guard<std::recursive_mutex> lock(clientMutex);
+		if (voiceChannelId.empty() && voiceConnectionId.empty()) {
+			return;
+		}
+		guildId = voiceGuildId;
+		connectionId = voiceConnectionId;
+		voiceChannelId.clear();
+		voiceEndpoint.clear();
+		voiceToken.clear();
+		voiceConnectionId.clear();
+		voiceJoinAt = 0;
+		voiceJoinRetry = false;
+	}
+	voiceRtc.requestDisconnect();
+	queueSend(buildVoiceStateUpdatePayload(guildId, "", connectionId, true, true));
+}
+
+bool FluxerClient::voiceTransportActive() const {
+	const LiveKitSignal::State rtc = voiceRtc.getState();
+	return rtc != LiveKitSignal::State::Idle && rtc != LiveKitSignal::State::Failed;
+}
+
+FluxerClient::VoiceMediaState FluxerClient::getVoiceMediaState() const {
+	std::lock_guard<std::recursive_mutex> lock(clientMutex);
+	const LiveKitSignal::State rtc = voiceRtc.getState();
+	if (voiceChannelId.empty() && (rtc == LiveKitSignal::State::Idle || rtc == LiveKitSignal::State::Failed)) {
+		return VoiceMediaState::Idle;
+	}
+	if (rtc == LiveKitSignal::State::Failed) {
+		return VoiceMediaState::Failed;
+	}
+	if (rtc == LiveKitSignal::State::Hearing) {
+		return VoiceMediaState::Hearing;
+	}
+	if (rtc == LiveKitSignal::State::DtlsConnected) {
+		return VoiceMediaState::DtlsUp;
+	}
+	if (rtc == LiveKitSignal::State::IceConnected) {
+		return VoiceMediaState::IceUp;
+	}
+	if (rtc == LiveKitSignal::State::IceChecking || rtc == LiveKitSignal::State::Answered) {
+		return VoiceMediaState::IceChecking;
+	}
+	if (rtc == LiveKitSignal::State::Joined) {
+		return VoiceMediaState::NeedWebrtc;
+	}
+	if (rtc == LiveKitSignal::State::Open || rtc == LiveKitSignal::State::Connecting) {
+		return VoiceMediaState::Signaling;
+	}
+	if (voiceToken.empty()) {
+		return VoiceMediaState::WaitingServer;
+	}
+	return VoiceMediaState::Signaling;
+}
+
+bool FluxerClient::isInVoiceChannel(const std::string &channelId) const {
+	std::lock_guard<std::recursive_mutex> lock(clientMutex);
+	return !channelId.empty() && voiceChannelId == channelId;
+}
+
+std::string FluxerClient::getJoinedVoiceChannelId() const {
+	std::lock_guard<std::recursive_mutex> lock(clientMutex);
+	return voiceChannelId;
+}
+
+std::vector<VoiceState> FluxerClient::getVoiceStatesInChannel(const std::string &channelId) const {
+	std::lock_guard<std::recursive_mutex> lock(clientMutex);
+	std::vector<VoiceState> out;
+	for (const auto &vs : voiceStates) {
+		if (vs.channel_id == channelId) {
+			out.push_back(vs);
+		}
+	}
+	return out;
+}
+
+int FluxerClient::countVoiceUsers(const std::string &channelId) const {
+	std::lock_guard<std::recursive_mutex> lock(clientMutex);
+	int n = 0;
+	for (const auto &vs : voiceStates) {
+		if (vs.channel_id == channelId) {
+			n++;
+		}
+	}
+	return n;
+}
+
+std::string FluxerClient::getVoiceDebug() const {
+	std::lock_guard<std::recursive_mutex> lock(clientMutex);
+	char buf[200];
+	Logger::format(buf, sizeof(buf), "g=%s states=%d %s", voiceGuildId.empty() ? "-" : voiceGuildId.c_str(),
+	               (int)voiceStates.size(), voiceDebug.c_str());
+	return buf;
+}
+
 void FluxerClient::updatePresence(UserStatus status) {
 	std::string statusStr = statusToString(status);
 
@@ -2492,41 +2840,41 @@ void FluxerClient::refreshSlowmodeAsync(const std::string &channelId) {
 		return;
 	}
 	std::string url = EndpointConfig::getInstance().api("") + "/channels/" + channelId + "/slowmode";
-	Network::NetworkManager::getInstance().enqueue(
-	    url, "GET", "", Network::RequestPriority::INTERACTIVE,
-	    [this, channelId](const Network::HttpResponse &resp) {
-		    if (!resp.success || resp.statusCode >= 400) {
-			    Logger::log("[Slowmode] Failed to fetch state for %s: %d", channelId.c_str(), (int)resp.statusCode);
-			    return;
-		    }
-		    rapidjson::Document doc;
-		    doc.Parse(resp.body.c_str());
-		    if (doc.HasParseError() || !doc.IsObject()) {
-			    return;
-		    }
-		    int rate = Utils::Json::getInt(doc, "rate_limit_per_user");
-		    int retryMs = Utils::Json::getInt(doc, "retry_after_ms");
-		    bool bypass = Utils::Json::getBool(doc, "can_bypass");
-		    upsertChannelSlowmode(channelId, rate, bypass, retryMs);
+	Network::NetworkManager::getInstance().enqueue(url, "GET", "", Network::RequestPriority::INTERACTIVE,
+	                                               [this, channelId](const Network::HttpResponse &resp) {
+		                                               if (!resp.success || resp.statusCode >= 400) {
+			                                               Logger::log("[Slowmode] Failed to fetch state for %s: %d",
+			                                                           channelId.c_str(), (int)resp.statusCode);
+			                                               return;
+		                                               }
+		                                               rapidjson::Document doc;
+		                                               doc.Parse(resp.body.c_str());
+		                                               if (doc.HasParseError() || !doc.IsObject()) {
+			                                               return;
+		                                               }
+		                                               int rate = Utils::Json::getInt(doc, "rate_limit_per_user");
+		                                               int retryMs = Utils::Json::getInt(doc, "retry_after_ms");
+		                                               bool bypass = Utils::Json::getBool(doc, "can_bypass");
+		                                               upsertChannelSlowmode(channelId, rate, bypass, retryMs);
 
-		    // keep Channel.rate_limit_per_user updated
-		    std::lock_guard<std::recursive_mutex> lock(clientMutex);
-		    for (auto &guild : guilds) {
-			    for (auto &ch : guild.channels) {
-				    if (ch.id == channelId) {
-					    ch.rate_limit_per_user = rate;
-					    return;
-				    }
-			    }
-		    }
-		    for (auto &ch : privateChannels) {
-			    if (ch.id == channelId) {
-				    ch.rate_limit_per_user = rate;
-				    return;
-			    }
-		    }
-	    },
-	    {{"Authorization", token}});
+		                                               // keep Channel.rate_limit_per_user updated
+		                                               std::lock_guard<std::recursive_mutex> lock(clientMutex);
+		                                               for (auto &guild : guilds) {
+			                                               for (auto &ch : guild.channels) {
+				                                               if (ch.id == channelId) {
+					                                               ch.rate_limit_per_user = rate;
+					                                               return;
+				                                               }
+			                                               }
+		                                               }
+		                                               for (auto &ch : privateChannels) {
+			                                               if (ch.id == channelId) {
+				                                               ch.rate_limit_per_user = rate;
+				                                               return;
+			                                               }
+		                                               }
+	                                               },
+	                                               {{"Authorization", token}});
 }
 
 bool FluxerClient::canManageMessages(const std::string &channelId) {
@@ -2623,6 +2971,8 @@ void FluxerClient::parseGuildObject(const rapidjson::Value &gObj, Guild &guild, 
 			channel.viewable = (finalPerms & Permissions::VIEW_CHANNEL) != 0;
 		}
 	}
+
+	replaceGuildVoiceStates(guild.id, gObj);
 }
 
 void FluxerClient::parseChannelObject(const rapidjson::Value &cObj, Channel &channel) {

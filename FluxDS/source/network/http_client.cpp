@@ -28,6 +28,8 @@ HttpClient::HttpClient() : curl(nullptr), share(nullptr), timeout(HTTP_TIMEOUT_S
 	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, disableSSL ? 0L : 2L);
 	const char *caPath = "romfs:/cacert-2025-12-02.pem";
 	curl_easy_setopt(curl, CURLOPT_CAINFO, caPath);
+	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, abortProgress);
 
 	defaultHeaders["User-Agent"] = APP_USER_AGENT;
 	defaultHeaders["Content-Type"] = "application/json";
@@ -81,6 +83,18 @@ void HttpClient::setVerifySSL(bool verify) {
 		curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, verify ? 1L : 0L);
 		curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, verify ? 2L : 0L);
 	}
+}
+
+void HttpClient::setAbortFlag(std::atomic<bool> *flag) {
+	abortFlag = flag;
+	if (curl) {
+		curl_easy_setopt(curl, CURLOPT_XFERINFODATA, abortFlag);
+	}
+}
+
+int HttpClient::abortProgress(void *clientp, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+	auto *flag = static_cast<std::atomic<bool> *>(clientp);
+	return flag && flag->load(std::memory_order_relaxed) ? 1 : 0;
 }
 
 void HttpClient::setShareHandle(CURLSH *handle) {

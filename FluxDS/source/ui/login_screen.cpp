@@ -1,8 +1,10 @@
 #include "ui/login_screen.h"
 #include "config.h"
 #include "core/i18n.h"
+#include "fluxer/endpoints.h"
 #include "fluxer/fluxer_client.h"
 #include "log.h"
+#include "ui/brand.h"
 #include "ui/image_manager.h"
 #include "utils/file_utils.h"
 #include "utils/string_utils.h"
@@ -79,30 +81,6 @@ void LoginScreen::update() {
 		ignoreInitialConnection = false;
 	}
 
-	auto state = client.getState();
-	bool isLoading = (state == Fluxer::ConnectionState::CONNECTING || state == Fluxer::ConnectionState::AUTHENTICATING);
-
-	if (isLoading) {
-		animTimer += 1.0f / 60.0f;
-		if (animTimer >= 1.5f) {
-			animTimer = 0.0f;
-		}
-
-		float t = 0.0f;
-		if (animTimer < 1.0f) {
-			float x = animTimer;
-			const float c1 = 1.0f;
-			const float c3 = c1 + 1.0f;
-
-			float xm1 = x - 1.0f;
-			t = 1.0f + c3 * pow(xm1, 3.0f) + c1 * pow(xm1, 2.0f);
-		} else {
-			t = 1.0f;
-		}
-
-		loadingAngle = 360.0f * t;
-	}
-
 	if (client.wasAuthFailed()) {
 		client.clearAuthFailed();
 		auto &cfg = Config::getInstance();
@@ -162,7 +140,7 @@ void LoginScreen::drawLoadingSpinner(float centerX, float centerY, float radius)
 		float y = centerY + sin(angle) * radius;
 
 		u8 a = (u8)(alpha * 255);
-		C2D_DrawCircleSolid(x, y, 0.0f, 4.0f, C2D_Color32(0x5A, 0x65, 0xEA, a));
+		C2D_DrawCircleSolid(x, y, 0.0f, 4.0f, C2D_Color32(70, 65, 217, a));
 	}
 }
 
@@ -178,37 +156,16 @@ void LoginScreen::renderTop(C3D_RenderTarget *target) {
 	float centerY = TOP_SCREEN_HEIGHT / 2.0f;
 
 	if (isLoading) {
-		C3D_Tex *fluxerTex = UI::ImageManager::getInstance().getLocalImage("romfs:/fluxer.png", true);
-		if (fluxerTex) {
-			UI::ImageManager::ImageInfo info = UI::ImageManager::getInstance().getImageInfo("romfs:/fluxer.png");
-			Tex3DS_SubTexture subtex;
-			subtex.width = (u16)info.originalW;
-			subtex.height = (u16)info.originalH;
-			subtex.left = 0.0f;
-			subtex.top = 0.0f;
-			subtex.right = (float)info.originalW / fluxerTex->width;
-			subtex.bottom = (float)info.originalH / fluxerTex->height;
-			C2D_Image img = {fluxerTex, &subtex};
-			float maxSpinnerSize = 90.0f;
-			float scale = 1.0f;
-			if (info.originalW > 0 && info.originalH > 0) {
-				float scaleW = maxSpinnerSize / (float)info.originalW;
-				float scaleH = maxSpinnerSize / (float)info.originalH;
-				scale = (scaleW < scaleH) ? scaleW : scaleH;
-			}
-			float rad = (loadingAngle - 90.0f) * M_PI / 180.0f;
-			C2D_DrawImageAtRotated(img, centerX, centerY, 0.6f, rad, nullptr, scale, scale);
-		} else {
-			drawLoadingSpinner(centerX, centerY, 20.0f);
-		}
-
+		Brand::drawMark(centerX, centerY - 8.0f, 96.0f);
 		std::string status = Fluxer::FluxerClient::getInstance().getStatusMessage();
 		if (status.empty()) {
 			status = Core::I18n::getInstance().get("login.status.authenticating");
 		}
-		drawCenteredText(centerY + 60.0f, 0.5f, 0.5f, 0.5f, ScreenManager::colorText(), status, TOP_SCREEN_WIDTH);
+		drawCenteredText(centerY + 64.0f, 0.5f, 0.5f, 0.5f, ScreenManager::colorText(), status, TOP_SCREEN_WIDTH);
 		return;
 	}
+
+	Brand::drawMark(90.0f, 168.0f, 56.0f);
 
 	float layoutY = 40.0f;
 
@@ -238,7 +195,9 @@ void LoginScreen::renderTop(C3D_RenderTarget *target) {
 	std::string t2 = Core::I18n::getInstance().get("login.handoff_subtitle");
 	drawText(codeX - (measureText(t2, 0.3f, 0.3f) / 2.0f), textY + 75.0f, 0.3f, 0.3f, 0.3f,
 	         ScreenManager::colorTextMuted(), t2);
-	const std::string handoffUrl = "web.fluxer.app/login?desktop_handoff=1";
+	const std::string origin = Fluxer::EndpointConfig::getInstance().webOrigin();
+	const std::string scheme = "https://";
+	const std::string handoffUrl = origin.substr(scheme.size()) + "/login?desktop_handoff=1";
 	drawText(codeX - (measureText(handoffUrl, 0.3f, 0.3f) / 2.0f), textY + 88.0f, 0.3f, 0.3f, 0.3f,
 	         ScreenManager::colorAccent(), handoffUrl);
 }

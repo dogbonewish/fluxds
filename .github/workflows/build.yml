@@ -87,6 +87,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+
       - uses: actions/download-artifact@v4
         with:
           name: FluxDS
@@ -94,5 +98,6 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
+          name: FluxDS 0.5.0
+          body_path: repo/.github/RELEASE_NOTES.md
           files: dist/*
-          generate_release_notes: true

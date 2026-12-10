@@ -5,6 +5,8 @@
 #include <vector>
 
 namespace Logger {
+void vfpSanitize();
+int format(char *out, int cap, const char *fmt, ...);
 void init();
 void log(const char *fmt, ...);
 std::vector<std::string> getRecentLogs();

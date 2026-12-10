@@ -3,6 +3,7 @@
 #include "core/i18n.h"
 #include "fluxer/avatar_cache.h"
 #include "log.h"
+#include "ui/brand.h"
 #include "ui/image_manager.h"
 #include "utils/message_utils.h"
 #include "utils/utf8_utils.h"
@@ -185,8 +186,8 @@ void ServerListScreen::refreshChannels() {
 	}
 
 	auto sortByPosAndType = [](const Fluxer::Channel &a, const Fluxer::Channel &b) {
-		bool aIsVoice = (a.type == 2 || a.type == 13);
-		bool bIsVoice = (b.type == 2 || b.type == 13);
+		bool aIsVoice = (a.type == 2);
+		bool bIsVoice = (b.type == 2);
 
 		if (aIsVoice != bIsVoice) {
 			return !aIsVoice;
@@ -253,22 +254,6 @@ void ServerListScreen::update() {
 			rebuildList();
 			refreshChannels();
 		} else if (client.getState() != Fluxer::ConnectionState::READY) {
-			animTimer += 1.0f / 60.0f;
-			if (animTimer >= 1.5f) {
-				animTimer = 0.0f;
-			}
-
-			float t = 0.0f;
-			if (animTimer < 1.0f) {
-				float x = animTimer;
-				const float c1 = 1.0f;
-				const float c3 = c1 + 1.0f;
-				float xm1 = x - 1.0f;
-				t = 1.0f + c3 * pow(xm1, 3.0f) + c1 * pow(xm1, 2.0f);
-			} else {
-				t = 1.0f;
-			}
-			loadingAngle = 360.0f * t;
 			return;
 		}
 	}
@@ -370,6 +355,7 @@ void ServerListScreen::update() {
 				} else {
 					state = State::TRANSITION_TO_CHANNEL;
 					ScreenManager::getInstance().setSelectedGuildId(item.id);
+					Fluxer::FluxerClient::getInstance().syncGuild(item.id);
 
 					selectedChannelIndex = 0;
 					while (selectedChannelIndex < (int)sortedChannels.size() &&
@@ -431,6 +417,9 @@ void ServerListScreen::update() {
 				    ch.type == 3) {
 					Fluxer::FluxerClient::getInstance().setSelectedChannelId(ch.id);
 					ScreenManager::getInstance().pushScreen(ScreenType::MESSAGES);
+				} else if (ch.type == 2) {
+					Fluxer::FluxerClient::getInstance().setSelectedChannelId(ch.id);
+					ScreenManager::getInstance().pushScreen(ScreenType::VOICE);
 				} else if (ch.type == 15) {
 					Fluxer::FluxerClient::getInstance().setSelectedChannelId(ch.id);
 					ScreenManager::getInstance().pushScreen(ScreenType::FORUM_CHANNEL);
@@ -460,24 +449,8 @@ void ServerListScreen::renderTop(C3D_RenderTarget *target) {
 
 		float centerX = 200.0f;
 		float centerY = 120.0f;
-
-		C3D_Tex *fluxerTex = UI::ImageManager::getInstance().getLocalImage("romfs:/fluxer.png", true);
-		if (fluxerTex) {
-			UI::ImageManager::ImageInfo info = UI::ImageManager::getInstance().getImageInfo("romfs:/fluxer.png");
-			Tex3DS_SubTexture subtex;
-			subtex.width = (u16)info.originalW;
-			subtex.height = (u16)info.originalH;
-			subtex.left = 0.0f;
-			subtex.top = 0.0f;
-			subtex.right = (float)info.originalW / fluxerTex->width;
-			subtex.bottom = (float)info.originalH / fluxerTex->height;
-			C2D_Image img = {fluxerTex, &subtex};
-			float scale = 90.0f / (float)info.originalW;
-			float rad = (loadingAngle - 90.0f) * M_PI / 180.0f;
-			C2D_DrawImageAtRotated(img, centerX, centerY, 0.6f, rad, nullptr, scale, scale);
-		}
-
-		drawCenteredText(centerY + 60.0f, 0.5f, 0.5f, 0.5f, ScreenManager::colorTextMuted(),
+		Brand::drawMark(centerX, centerY - 8.0f, 96.0f);
+		drawCenteredText(centerY + 64.0f, 0.5f, 0.5f, 0.5f, ScreenManager::colorTextMuted(),
 		                 Core::I18n::getInstance().get("common.loading"), 400.0f);
 		return;
 	}
@@ -576,8 +549,6 @@ void ServerListScreen::drawChannelList(float x, float y, float alpha) {
 				iconPath = "romfs:/fluxer-icons/voice.png";
 			} else if (ch.type == 5) {
 				iconPath = "romfs:/fluxer-icons/announcement.png";
-			} else if (ch.type == 13) {
-				iconPath = "romfs:/fluxer-icons/stage.png";
 			} else if (ch.type == 15) {
 				iconPath = "romfs:/fluxer-icons/forum.png";
 			} else if (ch.type == 1 || ch.type == 3) {
@@ -599,6 +570,12 @@ void ServerListScreen::drawChannelList(float x, float y, float alpha) {
 				iconOffset = iconSize + 4.0f;
 			}
 
+			if (ch.type == 2) {
+				int n = Fluxer::FluxerClient::getInstance().countVoiceUsers(ch.id);
+				if (n > 0) {
+					name += "  " + std::to_string(n);
+				}
+			}
 			drawRichText(currentX + iconOffset, currentY + 3.0f, 0.5f, 0.5f, 0.5f, color, name);
 		}
 		rendered++;
@@ -676,12 +653,12 @@ void ServerListScreen::drawListItem(int index, const ListItem &item, float x, fl
 			} else {
 
 				C2D_DrawRectSolid(smallIconX, smallIconY, 0.5f, smallIconSize, smallIconSize,
-				                  C2D_Color32(88, 101, 242, 100));
+				                  C2D_Color32(70, 65, 217, 100));
 			}
 		} else {
 			u32 folderColor = item.color != 0 ? C2D_Color32((item.color >> 16) & 0xFF, (item.color >> 8) & 0xFF,
 			                                                item.color & 0xFF, 100)
-			                                  : C2D_Color32(88, 101, 242, 100);
+			                                  : C2D_Color32(70, 65, 217, 100);
 			C2D_DrawRectSolid(iconX, iconY, 0.5f, iconSize, iconSize, folderColor);
 
 			float miniSize = (iconSize - 6.0f) / 2.0f;
@@ -871,6 +848,7 @@ void ServerListScreen::renderBottom(C3D_RenderTarget *target) {
 	}
 
 	if (state == State::SELECTING_SERVER) {
+		Brand::drawMark(278.0f, 168.0f, 48.0f);
 		drawText(10.0f, BOTTOM_SCREEN_HEIGHT - 25.0f, 0.5f, 0.4f, 0.4f, ScreenManager::colorTextMuted(),
 		         "\uE079\uE07A: " + TR("common.navigate") + "  \uE000: " + TR("common.enter") +
 		             "  START: " + TR("common.exit"));

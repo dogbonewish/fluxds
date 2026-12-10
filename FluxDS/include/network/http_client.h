@@ -1,6 +1,7 @@
 #ifndef HTTP_CLIENT_H
 #define HTTP_CLIENT_H
 
+#include <atomic>
 #include <curl/curl.h>
 #include <map>
 #include <string>
@@ -41,6 +42,7 @@ class HttpClient {
 	void setTimeout(long seconds);
 	void setVerifySSL(bool verify);
 	void setShareHandle(CURLSH *share);
+	void setAbortFlag(std::atomic<bool> *flag);
 
 	void clearHeaders();
 	void updateSuperProperties();
@@ -52,6 +54,7 @@ class HttpClient {
 	std::string authToken;
 	long timeout;
 	bool verifySSL;
+	std::atomic<bool> *abortFlag = nullptr;
 
 	HttpResponse performRequest(const std::string &url, const std::string &method, const std::string &body = "",
 	                            const std::map<std::string, std::string> &extraHeaders = {});
@@ -61,6 +64,7 @@ class HttpClient {
 
 	static size_t writeCallback(void *contents, size_t size, size_t nmemb, void *userp);
 	static size_t headerCallback(char *buffer, size_t size, size_t nitems, void *userdata);
+	static int abortProgress(void *clientp, curl_off_t, curl_off_t, curl_off_t, curl_off_t);
 };
 
 } // namespace Network

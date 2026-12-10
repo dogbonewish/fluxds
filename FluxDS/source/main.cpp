@@ -13,6 +13,11 @@
 
 #include <malloc.h>
 
+// opus encode + mbedtls on std::thread; libctru default is 32KB
+extern "C" {
+u32 __stacksize__ = 80 * 1024;
+}
+
 static const size_t SOC_SHAREDMEM_SIZE = 0x200000;
 static u32 *soc_sharedmem_ptr = NULL;
 
@@ -31,10 +36,12 @@ int main(int argc, char **argv) {
 
 	romfsInit();
 	psInit();
+	sslcInit(0);
 
 	Logger::init();
 	Logger::log("FluxDS - Fluxer for 3DS starting...");
 	Config::getInstance().load();
+	Logger::setFileLoggingEnabled(true);
 	Network::NetworkManager::getInstance().init(3, 2);
 
 	Network::HttpClient timeClient;
@@ -61,10 +68,14 @@ int main(int argc, char **argv) {
 		UI::ScreenManager::getInstance().render();
 	}
 
+	gspWaitForVBlank();
+	gspWaitForVBlank();
+
 	UI::ScreenManager::getInstance().shutdown();
 	UI::ImageManager::getInstance().shutdown();
 	Fluxer::FluxerClient::getInstance().shutdown();
 	Network::NetworkManager::getInstance().shutdown();
+	sslcExit();
 	psExit();
 	romfsExit();
 	C2D_Fini();

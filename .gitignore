@@ -12,6 +12,7 @@
 banner.bnr
 icon.icn
 /FluxDS/build/
+/FluxDS/portlibs-srtp/
 
 # Leftover TriCord Discord screenshots
 /FluxDS/screenshots/
